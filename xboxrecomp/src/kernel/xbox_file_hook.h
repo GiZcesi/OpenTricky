@@ -13,6 +13,7 @@
 #define XBOX_FILE_HOOK_H
 
 #include <stdint.h>
+#include <wchar.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -32,6 +33,12 @@ typedef void *(*xbox_file_hook_rewrite_fn)(const char *xbox_path,
 /* Up to four hooks; the first whose match claims a path serves it. */
 void xbox_file_add_hook(xbox_file_hook_match_fn match,
                         xbox_file_hook_rewrite_fn rewrite);
+/* Loose-file override folder (Win32). When set, a read-only open of a game-disc
+ * path (e.g. "D:\data\models\gari.big") is served from <dir>\<same path> if
+ * that file exists there, before the disc image or the extracted files. Paths
+ * with ".." are never redirected. NULL or "" turns it off. */
+void xbox_file_set_override_dir(const wchar_t *dir);
+
 /* The same as xbox_file_add_hook (kept for the callers of one hook). */
 void xbox_file_set_hook(xbox_file_hook_match_fn match,
                         xbox_file_hook_rewrite_fn rewrite);
