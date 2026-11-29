@@ -13,7 +13,8 @@ if not exist "%MSYS2%\usr\bin\bash.exe" (
   pause
   exit /b 1
 )
-if "%~1"=="" (
+rem With no disc image, rebuild from the files already extracted (game_files).
+if "%~1"=="" if not exist "%~dp0game_files\default.xbe" (
   echo usage: build.bat "C:\path\to\SSX Tricky (USA).iso"
   pause
   exit /b 2
@@ -21,7 +22,13 @@ if "%~1"=="" (
 set "MSYSTEM=UCRT64"
 set "CHERE_INVOKING=1"
 cd /d "%~dp0"
-"%MSYS2%\usr\bin\bash.exe" -lc "./build.sh \"$(cygpath -u '%~f1')\""
+rem No ( ) block here: the disc image path usually has brackets in it.
+if "%~1"=="" goto noiso
+"%MSYS2%\usr\bin\bash.exe" -lc "./build.sh \"$(cygpath -m '%~f1')\""
+goto built
+:noiso
+"%MSYS2%\usr\bin\bash.exe" -lc "./build.sh"
+:built
 set ERR=%ERRORLEVEL%
 if not "%ERR%"=="0" echo Build failed (%ERR%). See the messages above.
 pause
