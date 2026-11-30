@@ -29,6 +29,9 @@ float r3menu_text_width(uint32_t w, uint32_t str);
 /* The screen's R3 prompt row gets `text` (at most 19 letters) and the R3
  * glyph; 0 when the screen has no such row. Call when its prompts are shown. */
 int r3menu_prompt(uint32_t self, const char *text);
+/* A single-line text widget's text (vtable +0xA8): it keeps the pointer, a
+ * guest string that must stay alive while it is shown. */
+void r3menu_set_text(uint32_t w, uint32_t str);
 /* Shows the screen's prompts of `mask` (R3MENU_SCREEN_PROMPTS, or
  * R3MENU_LIST_PROMPTS while a list is open). */
 void r3menu_show_prompts(uint32_t self, uint32_t mask);

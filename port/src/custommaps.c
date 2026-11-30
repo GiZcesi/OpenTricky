@@ -1691,6 +1691,7 @@ float r3menu_text_width(uint32_t w, uint32_t str) { return text_width(w, str); }
 void r3menu_poll(R3Keys *k) { poll(k); }
 int r3menu_repeat(int held, int *was, ULONGLONG *next) { return repeat(held, was, next); }
 void r3menu_move_sound(uint32_t self) { move_sound(self); }
+void r3menu_set_text(uint32_t w, uint32_t str) { vcall1(w, 0xA8u, str); }
 void r3menu_show_prompts(uint32_t self, uint32_t mask) { guest_this1(hook_prompts_00085000, self, mask); }
 
 /* As prompt_custom, with another text (at most 19 letters). */

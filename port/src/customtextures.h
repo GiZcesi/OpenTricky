@@ -1,13 +1,17 @@
 /* customtextures -- texture mods made with tools/customtextures (the texture
  * tool): mods\skins, mods\boards and mods\ui beside the executable.
  *
- * A package is a folder mods\<skins|boards|ui>\<package>\ with
- *   texture.json   title, author, description, version, type (skin, board,
- *                  ui), rider and outfit or board, and per bank of the game
+ * A package is a folder mods\<skins|boards|ui|packs>\<package>\ with
+ *   texture.json   title, author, description, version, and its items: each
+ *                  an outfit, a board or UI pictures (type, rider, outfit or
+ *                  board, the name to show for it), and per bank of the game
  *                  it changes ("target") its file here and the pictures it
  *                  replaces: their index and the keys of the game's pictures
- *   <bank>.xsh     the game's bank with the new pictures (DXT1/3/5, 32-bit)
+ *                  (tools/customtextures/lib/package.py has the format)
+ *   <bank>.xsh     the game's banks with the new pictures (DXT1/3/5, 32-bit)
  *   preview.png    (not used by the game)
+ * A pack (all of a rider's boards, or outfits, boards and UI together) is one
+ * package with many items.
  *
  * The game's textures are replaced as they are sent to the GPU, matched by
  * key (nv2a_modtex.h): nothing on the disc changes.
@@ -17,7 +21,9 @@
  *     "Original" and the packages made for that outfit or board; moving
  *     through it shows each on the rider at once, select keeps it, previous
  *     (or R3) puts the earlier choice back. Choices are kept in
- *     custom_texture_choices.json beside the saves.
+ *     custom_texture_choices.json beside the saves. The chosen package's
+ *     name for that outfit or board takes the place of the game's own at
+ *     the top of the screen.
  * No package: nothing is hooked and nothing is looked up. */
 #ifndef CUSTOMTEXTURES_H
 #define CUSTOMTEXTURES_H
