@@ -1040,7 +1040,7 @@ void customtextures_prompts(uint32_t self, uint32_t mask_at)
 int customtextures_draw(uint32_t widget)
 {
     uint32_t w = s_list.w;
-    char foot1[120], foot2[120];
+    char foot1[128], foot2[128];
     float cx = 320.0f, tw;
     const Pkg *p;
     if (!s_list.open || widget != w || !MEM8(widget + 0x11u) || !r3menu_gbuf()) return 0;
@@ -1054,9 +1054,9 @@ int customtextures_draw(uint32_t widget)
         const char *name = item_title(s_list.cursor, NULL);
         p = &s_pkg[s_list.items[s_list.cursor]];
         if (strcmp(name, p->title))                        /* a pack: its title, then what it says */
-            _snprintf(foot1, sizeof foot1, "%s%s%.80s", p->title, p->desc[0] ? " - " : "", p->desc);
+            _snprintf(foot1, sizeof foot1, "%s%s%s", p->title, p->desc[0] ? " - " : "", p->desc);
         else
-            _snprintf(foot1, sizeof foot1, "%.100s", p->desc);
+            _snprintf(foot1, sizeof foot1, "%s", p->desc);
         _snprintf(foot2, sizeof foot2, "%s%s%s%s", p->author[0] ? "Author: " : "", p->author,
                   p->version[0] ? "   Version " : "", p->version);
     } else {

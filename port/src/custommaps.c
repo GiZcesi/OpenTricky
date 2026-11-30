@@ -930,9 +930,105 @@ static void def_atlas(uint32_t mgr, uint32_t n, int k)
               k_cm_uv[k][0] + k_cm_uv[k][2] - 0.5f, k_cm_uv[k][1] + k_cm_uv[k][3] - 0.5f);
 }
 
+/* The lines at the bottom of the panel (a package's description, its
+ * author): between the panel's left edge and the scroll bar, smaller than the
+ * titles (FOOT_SCALE of their size); a line too wide for that is made smaller,
+ * down to FOOT_MIN, then broken in two at a space, and only then cut short
+ * with "...". Worked out again only when the text changes: measuring is a
+ * call of the game's font. */
+#define FOOT_X0     16.0f
+#define FOOT_X1     (ARROW_X - 14.0f)
+#define FOOT_SCALE  0.7f
+#define FOOT_MIN    0.45f
+#define FOOT_LINES  4
+
+typedef struct { char t[128]; float s, tw, y; } FootLine;
+static struct {
+    uint32_t w;
+    char src[2][128];
+    int n;
+    FootLine ln[FOOT_LINES];
+} s_foot;
+
+static float foot_measure(uint32_t w, const char *t)
+{
+    gput(s_gbuf + GBUF_TITLE, t, 128);
+    return text_width(w, s_gbuf + GBUF_TITLE);
+}
+
+static void foot_add(uint32_t w, const char *t, float s)
+{
+    FootLine *l;
+    if (s_foot.n == FOOT_LINES) return;
+    l = &s_foot.ln[s_foot.n++];
+    _snprintf(l->t, sizeof l->t, "%s", t);
+    l->t[sizeof l->t - 1] = 0;
+    l->s = s;
+    l->tw = foot_measure(w, l->t);
+    while (l->tw > 0.0f && l->tw * s > FOOT_X1 - FOOT_X0) {       /* still too wide: cut short */
+        size_t n = strlen(l->t);
+        if (n <= 4) break;
+        n -= n > 3 && !strcmp(l->t + n - 3, "...") ? 4 : 1;
+        while (n > 0 && l->t[n - 1] == ' ') n--;
+        l->t[n] = 0;
+        strcat(l->t, "...");
+        l->tw = foot_measure(w, l->t);
+    }
+}
+
+static void foot_line(uint32_t w, const char *t)
+{
+    float maxw = FOOT_X1 - FOOT_X0, tw = foot_measure(w, t), s;
+    char a[128], b[128];
+    size_t n = strlen(t), k, best = 0;
+    if (tw <= 0.0f || tw * FOOT_SCALE <= maxw) { foot_add(w, t, FOOT_SCALE); return; }
+    s = maxw / tw;
+    if (s >= FOOT_MIN) { foot_add(w, t, s); return; }
+    for (k = 1; k < n; k++)                                     /* the space nearest the middle */
+        if (t[k] == ' ' && (!best || (k > n / 2 ? k - n / 2 : n / 2 - k) < (best > n / 2 ? best - n / 2 : n / 2 - best)))
+            best = k;
+    if (!best || n >= sizeof a) { foot_add(w, t, FOOT_MIN); return; }
+    memcpy(a, t, best); a[best] = 0;
+    _snprintf(b, sizeof b, "%s", t + best + 1); b[sizeof b - 1] = 0;
+    {
+        float wa = foot_measure(w, a), wb = foot_measure(w, b), wm = wa > wb ? wa : wb;
+        s = wm > 0.0f ? maxw / wm : FOOT_SCALE;
+        if (s > FOOT_SCALE) s = FOOT_SCALE;
+        if (s < FOOT_MIN) s = FOOT_MIN;
+    }
+    foot_add(w, a, s);
+    foot_add(w, b, s);
+}
+
+/* Lays the lines out from the panel's bottom up; returns the top of the first, or PANEL_Y1. */
+static float foot_layout(uint32_t w, const char *foot1, const char *foot2)
+{
+    const char *src[2];
+    float y;
+    int i;
+    src[0] = foot1 ? foot1 : "";
+    src[1] = foot2 ? foot2 : "";
+    if (s_foot.w != w || strncmp(s_foot.src[0], src[0], 127) || strncmp(s_foot.src[1], src[1], 127)) {
+        s_foot.w = w;
+        s_foot.n = 0;
+        for (i = 0; i < 2; i++) {
+            _snprintf(s_foot.src[i], sizeof s_foot.src[i], "%s", src[i]);
+            s_foot.src[i][sizeof s_foot.src[i] - 1] = 0;
+            if (src[i][0]) foot_line(w, src[i]);
+        }
+        y = PANEL_Y1 - 10.0f;
+        for (i = s_foot.n - 1; i >= 0; i--) {
+            y -= 37.0f * s_foot.ln[i].s;
+            s_foot.ln[i].y = y;
+        }
+    }
+    return s_foot.n ? s_foot.ln[0].y : PANEL_Y1;
+}
+
 /* The list in place of text widget `w` (r3menu.h; also the texture mods'
- * lists, customtextures.c): n rows from title(i), at most rows_max at once,
- * centred on cx, and up to two smaller lines at the bottom of the panel. */
+ * lists, customtextures.c): n rows from title(i), at most rows_max at once
+ * (fewer when the lines at the bottom need the room), centred on cx, and the
+ * lines at the bottom of the panel (foot1, foot2: see above). */
 void r3menu_draw(uint32_t w, int n, const char *(*title)(int i, void *ctx), void *ctx,
                  int cursor, int *top, int rows_max, float cx, const char *foot1, const char *foot2)
 {
@@ -952,6 +1048,12 @@ void r3menu_draw(uint32_t w, int n, const char *(*title)(int i, void *ctx), void
     colour(PANEL_ALPHA, 0.0f, 0.0f, 0.0f);                     /* the panel */
     draw_shape(mgr, SHAPE_SOLID, PANEL_X0, PANEL_Y0, PANEL_X1 - PANEL_X0, PANEL_Y1 - PANEL_Y0, 0);
 
+    if (foot1 || foot2) {                                     /* rows above the bottom lines */
+        float y_foot = foot_layout(w, foot1, foot2);
+        int fit = (int)((y_foot - LIST_Y0 - 36.0f) / LIST_PITCH) + 1;
+        if (fit < 1) fit = 1;
+        if (rows > fit) rows = fit;
+    }
     if (cursor < *top) *top = cursor;
     if (cursor >= *top + rows) *top = cursor - rows + 1;
     if (*top > n - rows) *top = n - rows;
@@ -976,17 +1078,14 @@ void r3menu_draw(uint32_t w, int n, const char *(*title)(int i, void *ctx), void
         a[3] = f2u(LIST_Y0 + LIST_PITCH * (float)i);
         guest_thisn(sub_000C2610, font, 4, a);
     }
-    for (i = 0; i < 2; i++) {                                  /* the lines at the bottom */
-        const char *t = i ? foot2 : foot1;
-        float tw;
-        if (!t || !t[0]) continue;
-        gput(s_gbuf + GBUF_TITLE, t, 120);
-        a[1] = f2u(scale * 0.7f);
-        tw = text_width(w, s_gbuf + GBUF_TITLE);
+    for (i = 0; (foot1 || foot2) && i < s_foot.n; i++) {      /* the lines at the bottom */
+        const FootLine *l = &s_foot.ln[i];
+        gput(s_gbuf + GBUF_TITLE, l->t, 128);
         colour(1.0f, 0.85f, 0.85f, 0.85f);
         a[0] = s_gbuf + GBUF_TITLE;
-        a[2] = f2u(320.0f - (tw > 0.0f ? tw * 0.7f : 0.0f) * 0.5f);
-        a[3] = f2u(PANEL_Y1 - 62.0f + 26.0f * (float)i);
+        a[1] = f2u(scale * l->s);
+        a[2] = f2u((FOOT_X0 + FOOT_X1) * 0.5f - (l->tw > 0.0f ? l->tw * l->s : 0.0f) * 0.5f);
+        a[3] = f2u(l->y);
         guest_thisn(sub_000C2610, font, 4, a);
     }
 
