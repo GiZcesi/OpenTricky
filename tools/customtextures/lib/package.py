@@ -1,31 +1,49 @@
-"""Texture packages: what OpenTricky reads from mods\\skins, mods\\boards and mods\\ui.
+"""Texture packages: what OpenTricky reads from mods\\skins, mods\\boards,
+mods\\ui and mods\\packs.
 
-    mods\\skins\\<package>\\
-        texture.json        what the package is and which pictures it replaces
-        brodi1_suit.xsh     the game's bank with the new pictures (the whole bank;
-        brodi1_boot.xsh     only the pictures listed in texture.json are used)
-        preview.png         a small picture of the package (optional)
+A package is one folder with one texture.json. It can hold one outfit or
+board, or many (a pack: all of Brodi's boards, or outfits, boards and UI
+together); every texture file of the game it changes is its own .xsh in the
+folder:
 
-texture.json:
+    mods\\boards\\ALL Element boards for Brodi\\
+        texture.json        what the package is and what it replaces
+        brodi1_bord.xsh     the game's bank with the new pictures (the whole bank;
+        brodi2_bord.xsh     only the pictures listed in texture.json are used)
+        ...
+        preview.png         a small picture of the package
+
+texture.json (packageFormat 2):
     {
-      "title": "Gold Brodi", "author": "...", "description": "...", "version": "1.0",
-      "type": "skin",                  skin | board | ui
-      "rider": "brodi", "outfit": 1,   skins and boards: whose, and which outfit or
-                                       board (0: every outfit, for heads and helmets)
-      "files": [
-        { "target": "data/char/brodi1_suit.xsh",   the bank of the game it stands for
-          "file": "brodi1_suit.xsh",               the bank in this folder
-          "textures": [
-            { "index": 0, "name": "suit",
-              "width": 512, "height": 512,         the new picture's size
-              "gameWidth": 512, "gameHeight": 512, the game's picture it replaces: its size
-              "keys": ["508db9d4b7431264"] }       and its key, FNV-1a 64 of its level-0
-          ] }                                      bytes (two for 32-bit pictures)
-      ]
+      "title": "ALL Element boards for Brodi", "author": "...", "description": "...",
+      "version": "1.0",
+      "type": "board",                 skin | board | ui, or pack when it mixes them
+      "items": [                       one per outfit, board, or the UI
+        { "type": "board", "rider": "brodi", "board": 1,
+          "name": "Element Alpine",    the name the game shows for it ("" = the title)
+          "gameName": "Now and Zen",   the game's own (for people reading the file)
+          "boardType": "Alpine",       boards: BX, Freestyle or Alpine (the same)
+          "files": [
+            { "target": "data/char/brodi1_bord.xsh",   the bank of the game it stands for
+              "file": "brodi1_bord.xsh",               the bank in this folder
+              "textures": [
+                { "index": 0, "name": "bord",
+                  "width": 256, "height": 256,          the new picture's size
+                  "gameWidth": 256, "gameHeight": 256,  the game's picture it replaces:
+                  "keys": ["2a8053746b4c95b0"] }        its size and its key (FNV-1a 64
+              ] } ] },                                 of its level-0 bytes; two for
+        { "type": "skin", "rider": "brodi", "outfit": 1, ... },   32-bit pictures)
+        { "type": "ui", "files": [ ... ] }
+      ],
+      "packageFormat": 2
     }
 
-In the game a skin or board package is chosen with R3 on the outfit or board
-screen; a UI package is used whenever it is installed.
+A skin item with "outfit": 0 holds the rider's head or helmet (the same on
+every outfit). Packages of format 1 (one outfit or board, its "rider",
+"outfit" and "files" at the top) are still read.
+
+In the game a package is offered with R3 on each outfit or board it has an
+item for; its UI items are used whenever it is installed.
 """
 import io
 import json
@@ -34,11 +52,12 @@ import re
 
 import numpy as np
 
-from catalog import KIND_FOLDERS, rider_name
+from catalog import KIND_FOLDERS, rider_name, item_label
 from shpx import Bank
 
 PACKAGE_JSON = "texture.json"
-PACKAGE_FORMAT = 1
+PACKAGE_FORMAT = 2
+KIND_ORDER = {"skin": 0, "board": 1, "ui": 2}
 
 
 class PackageError(Exception):
@@ -51,78 +70,106 @@ def safe_folder_name(title):
     return s[:60] or "texture mod"
 
 
-def describe_group(catalog, edits):
-    """(kind, rider, outfit) of a set of edits {target: {index: rgba}}, or
-    raises PackageError when they cannot go in one package."""
-    refs = [catalog.ref(t) for t in edits]
-    kinds = {r.kind for r in refs}
-    if len(kinds) != 1:
-        raise PackageError("A package holds one kind of texture: skins, boards or UI. "
-                           "These changes mix %s." % ", ".join(sorted(kinds)))
-    kind = kinds.pop()
-    if kind == "ui":
-        return kind, None, 0
-    riders = {r.rider for r in refs}
-    if len(riders) != 1:
-        raise PackageError("A %s package is for one rider. These changes are for %s."
-                           % (kind, ", ".join(rider_name(x) for x in sorted(riders))))
-    outfits = {r.outfit for r in refs if r.outfit}
-    if len(outfits) > 1:
-        what = "outfit" if kind == "skin" else "board"
-        raise PackageError("A %s package is for one %s. These changes are for %ss %s."
-                           % (kind, what, what, ", ".join(str(o) for o in sorted(outfits))))
-    return kind, riders.pop(), (outfits.pop() if outfits else 0)
+def item_sort_key(item):
+    return (KIND_ORDER[item[0]], item[1] or "", item[2])
 
 
-def build_package(catalog, edits, meta, lossless=False):
-    """{file name: bytes} of a package for `edits` ({target: {index: rgba}}).
-    meta: title, author, description, version."""
-    kind, rider, outfit = describe_group(catalog, edits)
-    files = {}
-    entries = []
-    used = set()
+def group_items(catalog, edits):
+    """{item: [target, ...]} of a set of edits {target: {index: rgba}}."""
+    items = {}
     for target in sorted(edits):
-        changes = edits[target]
-        if not changes:
-            continue
-        bank = catalog.bank(target)
-        new = Bank(bank.group, list(bank.textures))
-        listed = []
-        for index in sorted(changes):
-            old = bank.textures[index]
-            new.textures[index] = old.replaced(changes[index], 0x7D if lossless else None)
-            listed.append({"index": index, "name": old.tag,
-                           "width": int(changes[index].shape[1]), "height": int(changes[index].shape[0]),
-                           "gameWidth": old.w, "gameHeight": old.h,
-                           "keys": ["%016x" % k for k in old.level0_keys()]})
-        name = catalog.ref(target).file_name
-        base, ext = os.path.splitext(name)
-        k = 2
-        while name.lower() in used:
-            name = "%s_%d%s" % (base, k, ext)
-            k += 1
-        used.add(name.lower())
-        files[name] = new.write()
-        entries.append({"target": catalog.ref(target).target, "file": name, "textures": listed})
-    if not entries:
+        if edits[target]:
+            items.setdefault(catalog.ref(target).item, []).append(target)
+    return items
+
+
+def package_kind(items):
+    kinds = {i[0] for i in items}
+    return kinds.pop() if len(kinds) == 1 else "pack"
+
+
+def summary(catalog, edits):
+    """One line saying what a package of these edits holds."""
+    items = group_items(catalog, edits)
+    if not items:
+        return "Nothing changed yet."
+    if len(items) == 1:
+        item = next(iter(items))
+        if item[0] == "ui":
+            return "UI pictures. In the game they are used whenever the package is installed."
+        name, _ = catalog.item_game_name(item)
+        return "%s. In the game: R3 on that %s." % (item_label(item, name), "outfit" if item[0] == "skin" else "board")
+    parts = []
+    for kind in ("skin", "board"):
+        mine = [i for i in items if i[0] == kind]
+        if mine:
+            riders = sorted({i[1] for i in mine})
+            who = rider_name(riders[0]) if len(riders) == 1 else "%d riders" % len(riders)
+            parts.append("%d %s%s for %s" % (len(mine), "outfit" if kind == "skin" else "board",
+                                             "" if len(mine) == 1 else "s", who))
+    if ("ui", "", 0) in items:
+        parts.append("UI pictures")
+    return "A pack: %s. In the game each outfit and board is offered with R3 on its own screen." % ", ".join(parts)
+
+
+def build_package(catalog, edits, meta, names=None, lossless=False):
+    """(kind, {file name: bytes}) of a package for `edits` ({target: {index: rgba}}).
+    meta: title, author, description, version. names: {item: name shown in the game}."""
+    names = names or {}
+    items = group_items(catalog, edits)
+    if not items:
         raise PackageError("Nothing has been changed yet: import a picture first.")
+    files = {}
+    used = set()
+    out_items = []
+    for item in sorted(items, key=item_sort_key):
+        kind, rider, num = item
+        entries = []
+        for target in items[item]:
+            bank = catalog.bank(target)
+            new = Bank(bank.group, list(bank.textures))
+            listed = []
+            for index in sorted(edits[target]):
+                old = bank.textures[index]
+                pic = edits[target][index]
+                new.textures[index] = old.replaced(pic, 0x7D if lossless else None)
+                listed.append({"index": index, "name": old.tag,
+                               "width": int(pic.shape[1]), "height": int(pic.shape[0]),
+                               "gameWidth": old.w, "gameHeight": old.h,
+                               "keys": ["%016x" % k for k in old.level0_keys()]})
+            name = catalog.ref(target).file_name
+            base, ext = os.path.splitext(name)
+            k = 2
+            while name.lower() in used:
+                name = "%s_%d%s" % (base, k, ext)
+                k += 1
+            used.add(name.lower())
+            files[name] = new.write()
+            entries.append({"target": catalog.ref(target).target, "file": name, "textures": listed})
+        entry = {"type": kind}
+        if kind != "ui":
+            game_name, board_type = catalog.item_game_name(item)
+            entry["rider"] = rider
+            entry["outfit" if kind == "skin" else "board"] = num
+            entry["name"] = (names.get(item) or "").strip()
+            entry["gameName"] = game_name
+            if kind == "board":
+                entry["boardType"] = board_type
+        entry["files"] = entries
+        out_items.append(entry)
     info = {
         "title": meta.get("title", "").strip(),
         "author": meta.get("author", "").strip(),
         "description": meta.get("description", "").strip(),
         "version": meta.get("version", "").strip(),
-        "type": kind,
+        "type": package_kind(items),
+        "items": out_items,
+        "packageFormat": PACKAGE_FORMAT,
     }
-    if kind != "ui":
-        info["rider"] = rider
-        info["outfit"] = outfit
-    info["files"] = entries
-    info["packageFormat"] = PACKAGE_FORMAT
     files[PACKAGE_JSON] = (json.dumps(info, indent=2) + "\n").encode("utf-8")
     first_target = sorted(edits)[0]
-    first = edits[first_target][sorted(edits[first_target])[0]]
-    files["preview.png"] = preview_png(first)
-    return kind, files
+    files["preview.png"] = preview_png(edits[first_target][sorted(edits[first_target])[0]])
+    return info["type"], files
 
 
 def preview_png(rgba, side=256):
@@ -142,7 +189,7 @@ def write_package(folder, files):
 
 
 def default_mods_folder(kind, start_dir):
-    """mods\\<skins|boards|ui> of the OpenTricky install above start_dir, if any."""
+    """mods\\<skins|boards|ui|packs> of the OpenTricky install above start_dir, if any."""
     d = os.path.abspath(start_dir)
     for _ in range(4):
         for exe in ("SSX Tricky.exe", "OpenTricky.exe"):
@@ -153,7 +200,7 @@ def default_mods_folder(kind, start_dir):
 
 
 def read_package(folder, catalog):
-    """(meta, edits) of a package folder, to edit it again."""
+    """(meta, edits, names) of a package folder, to edit it again."""
     path = os.path.join(folder, PACKAGE_JSON)
     try:
         with open(path, "r", encoding="utf-8") as h:
@@ -161,14 +208,21 @@ def read_package(folder, catalog):
     except (OSError, ValueError) as e:
         raise PackageError("%s could not be read: %s" % (path, e))
     meta = {k: str(info.get(k, "")) for k in ("title", "author", "description", "version")}
-    edits = {}
-    for f in info.get("files", []):
-        target = f.get("target", "")
-        if not catalog.ref(target):
-            raise PackageError("%s names %s, which is not a texture bank of this game." % (PACKAGE_JSON, target))
-        with open(os.path.join(folder, f.get("file", "")), "rb") as h:
-            bank = Bank.parse(h.read())
-        for t in f.get("textures", []):
-            i = int(t["index"])
-            edits.setdefault(catalog.ref(target).target, {})[i] = bank.textures[i].rgba()
-    return meta, edits
+    items = info.get("items")
+    if items is None:                       # format 1: one item, its files at the top
+        items = [{"files": info.get("files", [])}]
+    edits, names = {}, {}
+    for it in items:
+        for f in it.get("files", []):
+            target = f.get("target", "")
+            ref = catalog.ref(target)
+            if not ref:
+                raise PackageError("%s names %s, which is not a texture bank of this game." % (PACKAGE_JSON, target))
+            with open(os.path.join(folder, f.get("file", "")), "rb") as h:
+                bank = Bank.parse(h.read())
+            for t in f.get("textures", []):
+                i = int(t["index"])
+                edits.setdefault(ref.target, {})[i] = bank.textures[i].rgba()
+            if it.get("name"):
+                names[ref.item] = str(it["name"])
+    return meta, edits, names

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """OpenTricky texture tool: browse the game's textures, export them to edit,
-import your edited pictures and save them as a texture package for
-mods\\skins, mods\\boards or mods\\ui. See README.md in this folder.
+import your edited pictures and save them as a texture package (one outfit or
+board, or a pack of many) for mods\\skins, mods\\boards, mods\\ui or
+mods\\packs. See README.md in this folder.
 
     python texturetool.py                      the window
     python texturetool.py --help               the command line (list, export, pack)
@@ -20,15 +21,52 @@ import numpy as np  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from gamedisc import GameDisc, find_disc_from_settings  # noqa: E402
-from catalog import Catalog, rider_name, tag_name, KIND_FOLDERS  # noqa: E402
+from catalog import Catalog, rider_name, tag_name, item_label, KIND_FOLDERS  # noqa: E402
 from dds import write_dds, read_dds  # noqa: E402
 from package import (build_package, write_package, read_package, safe_folder_name,  # noqa: E402
-                     default_mods_folder, describe_group, PackageError)
+                     default_mods_folder, group_items, package_kind, summary, PackageError)
 
 TOOL_NAME = "OpenTricky Texture Tool"
 SETTINGS = os.path.join(HERE, "texturetool-settings.json")
+PICTURE_EXTS = (".png", ".dds", ".tga", ".bmp", ".jpg", ".jpeg")
 IMAGE_TYPES = [("Pictures", "*.png *.dds *.tga *.bmp *.jpg *.jpeg"), ("PNG", "*.png"), ("DDS", "*.dds"),
                ("All files", "*.*")]
+
+# What each control does, shown when the mouse rests on it.
+TIPS = {
+    "disc": "Choose your SSX Tricky (USA) Xbox disc image (.iso). The tool only reads it: "
+            "nothing on it is ever changed.",
+    "package": "Open a texture package you saved before (the folder holding texture.json) "
+               "to change it and save it again.",
+    "tree": "Every texture of the game. Skins: rider, outfit, then suit or boots (head and helmet are under "
+            "\"Every outfit\"). Boards: rider and board. UI: menus, HUD and loading pictures. "
+            "Changed ones are shown in orange.",
+    "png": "Save the selected picture as a PNG, to edit in any paint program. Keep its size, "
+           "or make it 2x or 4x bigger for an HD version.",
+    "dds": "Save the selected picture as a DDS, in the game's own compression (DXT1 / DXT3).",
+    "all": "Save every picture of what is selected (a file, an outfit, a rider, or all boards...) "
+           "as PNG files in a folder you choose. Edit the ones you want, then bring them back "
+           "with \"Import folder...\".",
+    "import": "Replace the selected picture with your own (PNG, DDS, TGA, BMP or JPG).",
+    "folder": "Bring in every picture of a folder at once. The files must keep the names "
+              "\"Export all here...\" gave them (for example brodi1_bord_bord.png). "
+              "Pictures you did not change are skipped.",
+    "undo": "Put the game's own picture back for the selected texture.",
+    "original": "Compare: show the game's own picture instead of yours.",
+    "name": "The name the game shows for this outfit or board when your package is chosen "
+            "(in place of the game's own, like \"Bamboo Peace\"). Leave it empty to show the "
+            "package's title.",
+    "clear": "Undo every imported picture and start again.",
+    "save": "Save everything you changed as one package: one folder with one texture.json, "
+            "a .xsh file for each game file you changed and a preview picture. Outfits, boards "
+            "and UI can all go in one pack.",
+    "title": "The package's name. Its folder gets the same name.",
+    "author": "Your name: the game shows it under the package in the R3 list.",
+    "version": "Your package's version, shown in the R3 list (for example 1.0).",
+    "desc": "A line about the package, shown in the R3 list.",
+    "lossless": "Keep your pictures exactly as they are (32-bit). Bigger files. Off: the game's own "
+                "compression, like the original textures.",
+}
 
 
 # -- shared helpers -----------------------------------------------------------------------
@@ -92,11 +130,49 @@ def texture_label(ref, tex):
     return tag_name(tex.tag)
 
 
+def export_name(ref, tex):
+    """The file name "Export all here..." gives a picture, and "Import folder..." reads back."""
+    return "%s_%s" % (os.path.splitext(ref.file_name)[0], tex.tag)
+
+
 def open_disc(path):
     disc = GameDisc(path)
     if not disc.looks_like_ssx_tricky():
         raise ValueError("%s is not SSX Tricky's Xbox disc (no data/char/texxbx.big)." % path)
     return Catalog(disc)
+
+
+def match_folder(catalog, folder):
+    """[(path, ref, index)] for the pictures of a folder named as the export
+    names them, and [path] of the pictures whose name matches no texture."""
+    bases = sorted(((os.path.splitext(r.file_name)[0].lower(), r) for r in catalog.refs),
+                   key=lambda x: -len(x[0]))
+    found, unknown = [], []
+    for name in sorted(os.listdir(folder)):
+        stem, ext = os.path.splitext(name)
+        if ext.lower() not in PICTURE_EXTS:
+            continue
+        path = os.path.join(folder, name)
+        low = stem.lower()
+        hit = None
+        for base, ref in bases:
+            if low.startswith(base + "_"):
+                tag = stem[len(base) + 1:]
+                try:
+                    bank = catalog.bank(ref.target)
+                except ValueError:
+                    continue
+                for i, t in enumerate(bank.textures):
+                    if t.tag.lower() == tag.lower():
+                        hit = (path, ref, i)
+                        break
+                if hit:
+                    break
+        if hit:
+            found.append(hit)
+        else:
+            unknown.append(path)
+    return found, unknown
 
 
 # -- the window -----------------------------------------------------------------------------
@@ -106,28 +182,74 @@ def run_window(initial_disc):
     from tkinter import ttk, filedialog, messagebox
     from PIL import ImageTk
 
+    class Tip:
+        """A note shown when the mouse rests on a control."""
+
+        def __init__(self, widget, text):
+            self.widget, self.text, self.win, self.job = widget, text, None, None
+            widget.bind("<Enter>", self.enter, add="+")
+            widget.bind("<Leave>", self.leave, add="+")
+            widget.bind("<ButtonPress>", self.leave, add="+")
+
+        def enter(self, _e=None):
+            self.cancel()
+            self.job = self.widget.after(450, self.show)
+
+        def cancel(self):
+            if self.job:
+                self.widget.after_cancel(self.job)
+                self.job = None
+
+        def show(self):
+            self.job = None
+            if self.win:
+                return
+            x = self.widget.winfo_rootx() + 12
+            y = self.widget.winfo_rooty() + self.widget.winfo_height() + 6
+            self.win = tw = tk.Toplevel(self.widget)
+            tw.wm_overrideredirect(True)
+            tw.attributes("-topmost", True)
+            tk.Label(tw, text=self.text, justify="left", wraplength=360, background="#ffffe8",
+                     foreground="#222", relief="solid", borderwidth=1, padx=8, pady=5).pack()
+            tw.update_idletasks()
+            sw = tw.winfo_screenwidth()
+            if x + tw.winfo_width() > sw - 8:
+                x = max(8, sw - tw.winfo_width() - 8)
+            tw.wm_geometry("+%d+%d" % (x, y))
+
+        def leave(self, _e=None):
+            self.cancel()
+            if self.win:
+                self.win.destroy()
+                self.win = None
+
     class SaveDialog(tk.Toplevel):
-        def __init__(self, master, meta, kind_text):
+        def __init__(self, master, meta, what):
             super().__init__(master)
             self.title("Save texture package")
             self.transient(master)
             self.resizable(False, False)
             self.result = None
             pad = {"padx": 8, "pady": 4}
-            ttk.Label(self, text=kind_text, wraplength=420).grid(row=0, column=0, columnspan=2, sticky="w", **pad)
+            ttk.Label(self, text=what, wraplength=440).grid(row=0, column=0, columnspan=2, sticky="w", **pad)
             self.vars = {}
             for r, (key, label) in enumerate((("title", "Title"), ("author", "Author"), ("version", "Version")), 1):
                 ttk.Label(self, text=label).grid(row=r, column=0, sticky="e", **pad)
                 v = tk.StringVar(value=meta.get(key, "" if key != "version" else "1.0"))
-                ttk.Entry(self, textvariable=v, width=48).grid(row=r, column=1, sticky="w", **pad)
+                e = ttk.Entry(self, textvariable=v, width=50)
+                e.grid(row=r, column=1, sticky="w", **pad)
+                Tip(e, TIPS[key])
                 self.vars[key] = v
             ttk.Label(self, text="Description").grid(row=4, column=0, sticky="ne", **pad)
-            self.desc = tk.Text(self, width=48, height=5, wrap="word")
+            self.desc = tk.Text(self, width=50, height=4, wrap="word")
             self.desc.insert("1.0", meta.get("description", ""))
             self.desc.grid(row=4, column=1, sticky="w", **pad)
-            self.lossless = tk.BooleanVar(value=False)
-            ttk.Checkbutton(self, text="Lossless (32-bit pictures: exact colours, larger files)",
-                            variable=self.lossless).grid(row=5, column=1, sticky="w", **pad)
+            Tip(self.desc, TIPS["desc"])
+            self.lossless = tk.BooleanVar(value=bool(meta.get("lossless")))
+            c = ttk.Checkbutton(self, text="Lossless (32-bit pictures: exact colours, larger files)",
+                                variable=self.lossless)
+            c.grid(row=5, column=1, sticky="w", **pad)
+            Tip(c, TIPS["lossless"])
             b = ttk.Frame(self)
             b.grid(row=6, column=0, columnspan=2, sticky="e", **pad)
             ttk.Button(b, text="Choose folder and save...", command=self.ok).pack(side="left", padx=4)
@@ -151,22 +273,29 @@ def run_window(initial_disc):
             self.settings = load_settings()
             self.catalog = None
             self.edits = {}            # target -> {index: rgba}
-            self.notes = {}            # (target, index) -> note
+            self.notes = {}            # (target, index) -> note; ("shared", target, index) -> note
+            self.names = {}            # item -> the name the game shows for it
             self.meta = {}
-            self.node = {}             # tree item -> ("bank", target) / ("tex", target, index)
+            self.node = {}             # tree item -> ("bank", target) / ("tex", target, index) / ("group", [targets])
             self.bank_items = {}       # target -> tree item
-            self.current = None
+            self.current = None        # (target, index or None) or ("group", targets)
             self.show_original = tk.BooleanVar(value=False)
+            self.name_var = tk.StringVar()
+            self.name_item = None
             self._photo = None
 
             root.title(TOOL_NAME)
-            root.geometry("1200x760")
-            root.minsize(1000, 600)
+            root.geometry("1240x800")
+            root.minsize(1040, 640)
 
             top = ttk.Frame(root, padding=(8, 6))
             top.pack(fill="x")
-            ttk.Button(top, text="Open game disc...", command=self.ask_disc).pack(side="left")
-            ttk.Button(top, text="Open package...", command=self.ask_package).pack(side="left", padx=6)
+            b = ttk.Button(top, text="Open game disc...", command=self.ask_disc)
+            b.pack(side="left")
+            Tip(b, TIPS["disc"])
+            b = ttk.Button(top, text="Open package...", command=self.ask_package)
+            b.pack(side="left", padx=6)
+            Tip(b, TIPS["package"])
             self.disc_label = ttk.Label(top, text="No game disc open", foreground="#555")
             self.disc_label.pack(side="left", padx=8)
 
@@ -178,7 +307,7 @@ def run_window(initial_disc):
             self.tree.heading("#0", text="Texture")
             self.tree.heading("size", text="Size")
             self.tree.heading("format", text="Format")
-            self.tree.column("#0", width=230)
+            self.tree.column("#0", width=300)
             self.tree.column("size", width=80, anchor="center", stretch=False)
             self.tree.column("format", width=100, anchor="center", stretch=False)
             self.tree.tag_configure("changed", foreground="#b06000")
@@ -188,36 +317,60 @@ def run_window(initial_disc):
             sb.pack(side="left", fill="y")
             self.tree.bind("<<TreeviewSelect>>", self.on_select)
             self.tree.bind("<<TreeviewOpen>>", self.on_open)
+            Tip(self.tree, TIPS["tree"])
             body.add(left, weight=1)
 
             right = ttk.Frame(body, padding=(8, 0))
-            self.canvas = tk.Canvas(right, width=512, height=512, background="#2b2b2b", highlightthickness=0)
+            self.canvas = tk.Canvas(right, width=512, height=440, background="#2b2b2b", highlightthickness=0)
             self.canvas.pack(fill="both", expand=True)
             self.canvas.bind("<Configure>", lambda e: self.show())
-            self.info = ttk.Label(right, text="", justify="left", wraplength=520)
+            self.info = ttk.Label(right, text="", justify="left", wraplength=560)
             self.info.pack(fill="x", pady=(6, 2))
             self.c_orig = ttk.Checkbutton(right, text="Show the game's own picture", variable=self.show_original,
                                           command=self.show)
             self.c_orig.pack(anchor="w")
+            Tip(self.c_orig, TIPS["original"])
+
+            namebox = ttk.Frame(right)
+            namebox.pack(fill="x", pady=(6, 2))
+            self.name_label = ttk.Label(namebox, text="Name in the game:")
+            self.name_label.pack(side="left")
+            self.name_entry = ttk.Entry(namebox, textvariable=self.name_var, width=34)
+            self.name_entry.pack(side="left", padx=6)
+            self.name_for = ttk.Label(namebox, text="", foreground="#555")
+            self.name_for.pack(side="left")
+            self.name_var.trace_add("write", self.on_name)
+            Tip(self.name_entry, TIPS["name"])
+            Tip(self.name_label, TIPS["name"])
+
             row = ttk.Frame(right)
-            row.pack(fill="x", pady=4)
+            row.pack(fill="x", pady=(6, 2))
             self.b_png = ttk.Button(row, text="Export PNG...", command=lambda: self.export(".png"))
             self.b_dds = ttk.Button(row, text="Export DDS...", command=lambda: self.export(".dds"))
-            self.b_all = ttk.Button(row, text="Export whole file...", command=self.export_bank)
-            self.b_imp = ttk.Button(row, text="Import...", command=self.do_import)
-            self.b_rev = ttk.Button(row, text="Undo import", command=self.revert)
-            for b in (self.b_png, self.b_dds, self.b_all):
+            self.b_all = ttk.Button(row, text="Export all here...", command=self.export_many)
+            for b, tip in ((self.b_png, "png"), (self.b_dds, "dds"), (self.b_all, "all")):
                 b.pack(side="left", padx=(0, 6))
-            for b in (self.b_rev, self.b_imp):
-                b.pack(side="right", padx=(6, 0))
+                Tip(b, TIPS[tip])
+            row = ttk.Frame(right)
+            row.pack(fill="x", pady=(2, 4))
+            self.b_imp = ttk.Button(row, text="Import...", command=self.do_import)
+            self.b_dir = ttk.Button(row, text="Import folder...", command=self.import_folder)
+            self.b_rev = ttk.Button(row, text="Undo import", command=self.revert)
+            for b, tip in ((self.b_imp, "import"), (self.b_dir, "folder"), (self.b_rev, "undo")):
+                b.pack(side="left", padx=(0, 6))
+                Tip(b, TIPS[tip])
             body.add(right, weight=2)
 
             bottom = ttk.Frame(root, padding=(8, 6))
             bottom.pack(fill="x")
             self.status = ttk.Label(bottom, text="")
             self.status.pack(side="left")
-            ttk.Button(bottom, text="Save As...", command=self.save_as).pack(side="right")
-            ttk.Button(bottom, text="Clear all changes", command=self.clear_all).pack(side="right", padx=6)
+            b = ttk.Button(bottom, text="Save As...", command=self.save_as)
+            b.pack(side="right")
+            Tip(b, TIPS["save"])
+            b = ttk.Button(bottom, text="Clear all changes", command=self.clear_all)
+            b.pack(side="right", padx=6)
+            Tip(b, TIPS["clear"])
 
             self.update_buttons()
             self.update_status()
@@ -261,12 +414,13 @@ def run_window(initial_disc):
                     messagebox.showerror(TOOL_NAME, result["err"])
                     return
                 self.catalog = result["cat"]
-                self.edits, self.notes, self.meta, self.current = {}, {}, {}, None
+                self.edits, self.notes, self.names, self.meta, self.current = {}, {}, {}, {}, None
                 self.settings["disc"] = path
                 save_settings(self.settings)
                 self.disc_label.config(text=path)
                 self.fill_tree()
                 self.show()
+                self.update_buttons()
                 self.update_status()
             wait()
 
@@ -278,33 +432,42 @@ def run_window(initial_disc):
             cat = self.catalog
             roots = {k: t.insert("", "end", text=label, open=False)
                      for k, label in (("skin", "Skins"), ("board", "Boards"), ("ui", "UI"))}
-            riders = {}
+            groups = {}
+            members = {}               # group item -> [targets]
+
+            def group(key, parent, text):
+                if key not in groups:
+                    groups[key] = t.insert(parent, "end", text=text)
+                    members[groups[key]] = []
+                return groups[key]
+
+            for k in roots:
+                members[roots[k]] = []
             for r in sorted(cat.refs, key=lambda r: (r.kind, rider_name(r.rider or ""), r.outfit or 99,
                                                     r.part or "", r.target.lower())):
+                chain = [roots[r.kind]]
                 if r.kind == "ui":
                     parent = roots["ui"]
                     if ":" in r.target:
                         arch = r.target.split(":")[0].split("/")[-1]
-                        key = ("ui", arch)
-                        if key not in riders:
-                            riders[key] = t.insert(parent, "end", text=arch)
-                        parent = riders[key]
+                        parent = group(("ui", arch), parent, arch)
+                        chain.append(parent)
                     text = r.file_name
                 else:
-                    key = (r.kind, r.rider)
-                    if key not in riders:
-                        riders[key] = t.insert(roots[r.kind], "end", text=rider_name(r.rider))
-                    parent = riders[key]
+                    parent = group((r.kind, r.rider), roots[r.kind], rider_name(r.rider))
+                    chain.append(parent)
                     if r.kind == "skin":
-                        gk = (r.kind, r.rider, r.outfit)
-                        if gk not in riders:
-                            riders[gk] = t.insert(parent, "end", text=r.group_label)
-                        parent = riders[gk]
+                        parent = group((r.kind, r.rider, r.outfit), parent, r.group_label)
+                        chain.append(parent)
                     text = r.label
                 item = t.insert(parent, "end", text=text, values=("", ""))
                 t.insert(item, "end", text="...")      # filled when opened
                 self.node[item] = ("bank", r.target)
                 self.bank_items[r.target] = item
+                for g in chain:
+                    members[g].append(r.target)
+            for g, targets in members.items():
+                self.node[g] = ("group", targets)
 
         def on_open(self, _e=None):
             item = self.tree.focus()
@@ -347,18 +510,57 @@ def run_window(initial_disc):
             if n and n[0] == "bank":
                 self.fill_bank(sel[0], n[1])
                 self.current = (n[1], None)
-            elif n:
+            elif n and n[0] == "tex":
                 self.current = (n[1], n[2])
+            elif n and n[0] == "group":
+                self.current = ("group", n[1])
             else:
                 self.current = None
             self.show_original.set(False)
             self.show()
             self.update_buttons()
+            self.update_name()
+
+        def selected_ref(self):
+            if self.current and self.current[0] != "group":
+                return self.catalog.ref(self.current[0])
+            return None
+
+        # ---- the name in the game --------------------------------------------------------
+        def update_name(self):
+            ref = self.selected_ref()
+            item = None
+            if ref is None and self.current and self.current[0] == "group":
+                items = {self.catalog.ref(t).item for t in self.current[1]}
+                if len(items) == 1:
+                    item = items.pop()
+            elif ref is not None:
+                item = ref.item
+            if item and (item[0] == "ui" or not item[2]):
+                item = None                    # UI, heads and helmets: no name of their own
+            self.name_item = None
+            self.name_var.set(self.names.get(item, "") if item else "")
+            self.name_item = item
+            if item:
+                game, btype = self.catalog.item_game_name(item)
+                self.name_entry.state(["!disabled"])
+                self.name_for.config(text="for %s%s" % (item_label(item, game), ", " + btype if btype else ""))
+            else:
+                self.name_entry.state(["disabled"])
+                self.name_for.config(text="(pick an outfit or a board)")
+
+        def on_name(self, *_a):
+            if self.name_item:
+                v = self.name_var.get()
+                if v.strip():
+                    self.names[self.name_item] = v
+                else:
+                    self.names.pop(self.name_item, None)
 
         # ---- preview -------------------------------------------------------------------
         def picture(self):
             """(rgba, tex, ref, changed) of the selected texture, or None."""
-            if not self.current or self.current[1] is None:
+            if not self.current or self.current[0] == "group" or self.current[1] is None:
                 return None
             target, i = self.current
             tex = self.catalog.bank(target).textures[i]
@@ -375,7 +577,11 @@ def run_window(initial_disc):
             if not p:
                 msg = "Open your SSX Tricky Xbox disc image to start." if not self.catalog else \
                       "Pick a texture on the left."
-                if self.current and self.current[1] is None:
+                if self.current and self.current[0] == "group":
+                    n = sum(len(self.edits.get(t, {})) for t in self.current[1])
+                    msg = "%d texture files here%s.\n\"Export all here...\" saves all their pictures." % (
+                        len(self.current[1]), ", %d pictures changed" % n if n else "")
+                elif self.current and self.current[1] is None:
                     ref = self.catalog.ref(self.current[0])
                     msg = "%s\n%d pictures. Open it to see them." % (
                         ref.target, len(self.catalog.bank(ref.target).textures))
@@ -399,47 +605,81 @@ def run_window(initial_disc):
             lines = ["%s  -  %s" % (ref.target, texture_label(ref, tex)),
                      "Game: %dx%d %s" % (tex.w, tex.h, tex.format_name)]
             if changed:
-                lines.append("Changed: your picture, %dx%d%s" % (
-                    self.edits[ref.target][self.current[1]].shape[1], self.edits[ref.target][self.current[1]].shape[0],
-                    ("; " + self.notes[(ref.target, self.current[1])]) if self.notes.get((ref.target, self.current[1])) else ""))
-                shared = self.notes.get(("shared", ref.target, self.current[1]))
+                i = self.current[1]
+                mine = self.edits[ref.target][i]
+                note = self.notes.get((ref.target, i))
+                lines.append("Changed: your picture, %dx%d%s" % (mine.shape[1], mine.shape[0],
+                                                                 "; " + note if note else ""))
+                lines.append(self.shared_note(ref.target, i))
+            self.info.config(text="\n".join(x for x in lines if x))
+
+        def shared_note(self, target, i):
+            key = ("shared", target, i)
+            if key not in self.notes:
+                shared = self.catalog.shared_with(target, i)
+                note = ""
                 if shared:
-                    lines.append(shared)
-            self.info.config(text="\n".join(lines))
+                    names = ", ".join("%s %s" % (r.file_name, self.catalog.bank(r.target).textures[k].tag)
+                                      for r, k in shared[:6])
+                    more = " and %d more" % (len(shared) - 6) if len(shared) > 6 else ""
+                    note = ("The game uses this same picture on %s%s: while this package is used, "
+                            "they change too." % (names, more))
+                self.notes[key] = note
+            return self.notes[key]
 
         def update_buttons(self):
-            tex = bool(self.current and self.current[1] is not None)
-            bank = bool(self.current)
+            tex = bool(self.current and self.current[0] != "group" and self.current[1] is not None)
+            many = bool(self.current)
             changed = tex and self.current[1] in self.edits.get(self.current[0], {})
             for b, on in ((self.b_png, tex), (self.b_dds, tex), (self.b_imp, tex), (self.b_rev, changed),
-                          (self.b_all, bank)):
+                          (self.b_all, many), (self.b_dir, bool(self.catalog))):
                 b.state(["!disabled"] if on else ["disabled"])
             self.c_orig.state(["!disabled"] if changed else ["disabled"])
 
         def update_status(self):
             n = sum(len(v) for v in self.edits.values())
+            if not n:
+                self.status.config(text="No changes")
+                return
             files = sum(1 for v in self.edits.values() if v)
-            self.status.config(text="No changes" if not n else
-                               "%d picture%s changed in %d file%s" % (n, "" if n == 1 else "s", files, "" if files == 1 else "s"))
+            items = group_items(self.catalog, self.edits)
+            parts = []
+            for kind, word in (("skin", "outfit"), ("board", "board")):
+                k = sum(1 for i in items if i[0] == kind)
+                if k:
+                    parts.append("%d %s%s" % (k, word, "" if k == 1 else "s"))
+            if ("ui", "", 0) in items:
+                parts.append("UI")
+            self.status.config(text="%d picture%s changed in %d file%s: %s" % (
+                n, "" if n == 1 else "s", files, "" if files == 1 else "s", ", ".join(parts)))
+
+        def changed_all(self, targets):
+            for t in targets:
+                self.mark(t)
+            self.show()
+            self.update_buttons()
+            self.update_status()
 
         # ---- export / import -------------------------------------------------------------
         def last_dir(self, key):
             d = self.settings.get(key)
             return d if d and os.path.isdir(d) else os.path.expanduser("~")
 
+        def remember(self, key, folder):
+            self.settings[key] = folder
+            save_settings(self.settings)
+
         def export(self, ext):
             p = self.picture()
             if not p:
                 return
             rgba, tex, ref, _ = p
-            base = "%s_%s" % (os.path.splitext(ref.file_name)[0], tex.tag)
             path = filedialog.asksaveasfilename(
-                title="Export picture", initialdir=self.last_dir("export_dir"), initialfile=base + ext,
+                title="Export picture", initialdir=self.last_dir("export_dir"), initialfile=export_name(ref, tex) + ext,
                 defaultextension=ext, filetypes=[("PNG", "*.png")] if ext == ".png" else [("DDS", "*.dds")])
             if not path:
                 return
-            self.settings["export_dir"] = os.path.dirname(path)
-            save_settings(self.settings)
+            self.remember("export_dir", os.path.dirname(path))
             if ext == ".dds" and self.edits.get(ref.target, {}).get(self.current[1]) is not None \
                     and not self.show_original.get():
                 tex = tex.replaced(rgba)
@@ -448,28 +688,36 @@ def run_window(initial_disc):
             except OSError as e:
                 messagebox.showerror(TOOL_NAME, str(e))
 
-        def export_bank(self):
+        def export_many(self):
             if not self.current:
                 return
-            target = self.current[0]
-            ref = self.catalog.ref(target)
-            folder = filedialog.askdirectory(title="Export every picture of %s to" % ref.file_name,
-                                             initialdir=self.last_dir("export_dir"))
+            targets = self.current[1] if self.current[0] == "group" else [self.current[0]]
+            folder = filedialog.askdirectory(title="Export every picture of the %d file%s here to" % (
+                len(targets), "" if len(targets) == 1 else "s"), initialdir=self.last_dir("export_dir"))
             if not folder:
                 return
-            self.settings["export_dir"] = folder
-            save_settings(self.settings)
-            base = os.path.splitext(ref.file_name)[0]
+            self.remember("export_dir", folder)
+            self.root.config(cursor="watch")
+            self.root.update()
             n = 0
-            for i, tex in enumerate(self.catalog.bank(target).textures):
-                rgba = self.edits.get(target, {}).get(i)
-                Image.fromarray(tex.rgba() if rgba is None else rgba, "RGBA").save(
-                    os.path.join(folder, "%s_%s.png" % (base, tex.tag)))
-                n += 1
-            messagebox.showinfo(TOOL_NAME, "%d pictures saved in %s" % (n, folder))
+            try:
+                for target in targets:
+                    ref = self.catalog.ref(target)
+                    for i, tex in enumerate(self.catalog.bank(target).textures):
+                        rgba = self.edits.get(target, {}).get(i)
+                        Image.fromarray(tex.rgba() if rgba is None else rgba, "RGBA").save(
+                            os.path.join(folder, export_name(ref, tex) + ".png"))
+                        n += 1
+            except (OSError, ValueError) as e:
+                messagebox.showerror(TOOL_NAME, str(e))
+                return
+            finally:
+                self.root.config(cursor="")
+            messagebox.showinfo(TOOL_NAME, "%d pictures saved in %s\n\nEdit the ones you want, then use "
+                                           "\"Import folder...\" to bring them all back." % (n, folder))
 
         def do_import(self):
-            if not self.current or self.current[1] is None:
+            if not self.current or self.current[0] == "group" or self.current[1] is None:
                 return
             target, i = self.current
             tex = self.catalog.bank(target).textures[i]
@@ -477,8 +725,7 @@ def run_window(initial_disc):
                                               initialdir=self.last_dir("import_dir"), filetypes=IMAGE_TYPES)
             if not path:
                 return
-            self.settings["import_dir"] = os.path.dirname(path)
-            save_settings(self.settings)
+            self.remember("import_dir", os.path.dirname(path))
             try:
                 rgba = read_picture(path)
             except Exception as e:
@@ -487,41 +734,65 @@ def run_window(initial_disc):
             rgba, note = fit_picture(rgba, tex)
             self.edits.setdefault(target, {})[i] = rgba
             self.notes[(target, i)] = note
-            shared = self.catalog.shared_with(target, i)
-            if shared:
-                names = ", ".join("%s %s" % (r.file_name, self.catalog.bank(r.target).textures[k].tag)
-                                  for r, k in shared[:6])
-                more = " and %d more" % (len(shared) - 6) if len(shared) > 6 else ""
-                self.notes[("shared", target, i)] = (
-                    "The game uses this same picture on %s%s: while this package is used, they change too."
-                    % (names, more))
-            self.mark(target)
             self.show_original.set(False)
-            self.show()
-            self.update_buttons()
-            self.update_status()
+            self.changed_all([target])
+
+        def import_folder(self):
+            if not self.catalog:
+                return
+            folder = filedialog.askdirectory(title="A folder of your pictures, named as \"Export all here...\" "
+                                                   "names them", initialdir=self.last_dir("import_dir"))
+            if not folder:
+                return
+            self.remember("import_dir", folder)
+            self.root.config(cursor="watch")
+            self.root.update()
+            done, same, bad = [], 0, []
+            try:
+                found, unknown = match_folder(self.catalog, folder)
+                for path, ref, i in found:
+                    tex = self.catalog.bank(ref.target).textures[i]
+                    try:
+                        rgba = read_picture(path)
+                    except Exception as e:
+                        bad.append("%s: %s" % (os.path.basename(path), e))
+                        continue
+                    if rgba.shape == (tex.h, tex.w, 4) and np.array_equal(rgba, tex.rgba()):
+                        same += 1                  # exported and not changed
+                        continue
+                    rgba, note = fit_picture(rgba, tex)
+                    self.edits.setdefault(ref.target, {})[i] = rgba
+                    self.notes[(ref.target, i)] = note
+                    done.append(ref.target)
+            finally:
+                self.root.config(cursor="")
+            self.changed_all(set(done))
+            lines = ["%d picture%s imported." % (len(done), "" if len(done) == 1 else "s")]
+            if same:
+                lines.append("%d skipped: the same as the game's." % same)
+            if unknown:
+                lines.append("%d not matched to a texture (their names are not as Export names them):\n  %s" % (
+                    len(unknown), "\n  ".join(os.path.basename(u) for u in unknown[:8]) +
+                    ("\n  ..." if len(unknown) > 8 else "")))
+            if bad:
+                lines.append("%d could not be read:\n  %s" % (len(bad), "\n  ".join(bad[:5])))
+            messagebox.showinfo(TOOL_NAME, "\n\n".join(lines))
 
         def revert(self):
-            if not self.current or self.current[1] is None:
+            if not self.current or self.current[0] == "group" or self.current[1] is None:
                 return
             target, i = self.current
             self.edits.get(target, {}).pop(i, None)
             if not self.edits.get(target):
                 self.edits.pop(target, None)
-            self.mark(target)
-            self.show()
-            self.update_buttons()
-            self.update_status()
+            self.changed_all([target])
 
         def clear_all(self):
             if self.edits and messagebox.askyesno(TOOL_NAME, "Undo every imported picture?"):
                 targets = list(self.edits)
-                self.edits, self.notes, self.meta = {}, {}, {}
-                for t in targets:
-                    self.mark(t)
-                self.show()
-                self.update_buttons()
-                self.update_status()
+                self.edits, self.notes, self.names, self.meta = {}, {}, {}, {}
+                self.update_name()
+                self.changed_all(targets)
 
         # ---- packages ----------------------------------------------------------------------
         def save_as(self):
@@ -530,23 +801,13 @@ def run_window(initial_disc):
             if not self.edits:
                 messagebox.showinfo(TOOL_NAME, "Nothing has been changed yet: pick a texture and Import your picture.")
                 return
-            try:
-                kind, rider, outfit = describe_group(self.catalog, self.edits)
-            except PackageError as e:
-                messagebox.showwarning(TOOL_NAME, str(e))
-                return
-            if kind == "skin":
-                what = "A skin for %s, %s. In the game: R3 on that outfit." % (
-                    rider_name(rider), "outfit %d" % outfit if outfit else "every outfit")
-            elif kind == "board":
-                what = "A board for %s, board %d. In the game: R3 on that board." % (rider_name(rider), outfit)
-            else:
-                what = "A UI package. In the game it is used whenever it is in mods\\ui."
-            dlg = SaveDialog(self.root, self.meta, what)
+            kind = package_kind(group_items(self.catalog, self.edits))
+            dlg = SaveDialog(self.root, self.meta, summary(self.catalog, self.edits))
             if not dlg.result:
                 return
             meta = dlg.result
-            start = self.settings.get("save_dir_" + kind) or default_mods_folder(kind, HERE) or self.last_dir("export_dir")
+            start = self.settings.get("save_dir_" + kind) or default_mods_folder(kind, HERE) or \
+                self.last_dir("export_dir")
             if start and not os.path.isdir(start):
                 start = os.path.dirname(start) if os.path.isdir(os.path.dirname(start)) else None
             folder = filedialog.askdirectory(
@@ -561,7 +822,7 @@ def run_window(initial_disc):
             self.root.config(cursor="watch")
             self.root.update()
             try:
-                _, files = build_package(self.catalog, self.edits, meta, lossless=meta.get("lossless"))
+                _, files = build_package(self.catalog, self.edits, meta, self.names, lossless=meta.get("lossless"))
                 write_package(dest, files)
             except (PackageError, OSError, ValueError) as e:
                 messagebox.showerror(TOOL_NAME, str(e))
@@ -569,11 +830,12 @@ def run_window(initial_disc):
             finally:
                 self.root.config(cursor="")
             self.meta = meta
-            self.settings["save_dir_" + kind] = folder
-            save_settings(self.settings)
+            self.remember("save_dir_" + kind, folder)
+            n = len(files) - 2
             hint = "" if os.path.basename(os.path.normpath(folder)).lower() == KIND_FOLDERS[kind] else \
                 "\n\nCopy that folder into mods\\%s next to SSX Tricky.exe." % KIND_FOLDERS[kind]
-            messagebox.showinfo(TOOL_NAME, "Saved:\n%s%s" % (dest, hint))
+            messagebox.showinfo(TOOL_NAME, "Saved, with %d texture file%s and one texture.json:\n%s%s" % (
+                n, "" if n == 1 else "s", dest, hint))
 
         def ask_package(self):
             if not self.catalog:
@@ -586,17 +848,14 @@ def run_window(initial_disc):
             if self.edits and not messagebox.askyesno(TOOL_NAME, "Open this package? Your unsaved changes are lost."):
                 return
             try:
-                meta, edits = read_package(folder, self.catalog)
+                meta, edits, names = read_package(folder, self.catalog)
             except (PackageError, OSError, ValueError, KeyError, IndexError) as e:
                 messagebox.showerror(TOOL_NAME, str(e))
                 return
             old = list(self.edits)
-            self.edits, self.notes, self.meta = edits, {}, meta
-            for t in set(old) | set(edits):
-                self.mark(t)
-            self.show()
-            self.update_buttons()
-            self.update_status()
+            self.edits, self.notes, self.names, self.meta = edits, {}, names, meta
+            self.update_name()
+            self.changed_all(set(old) | set(edits))
 
     root = tk.Tk()
     try:
@@ -638,14 +897,18 @@ def cli(argv):
     p = sub.add_parser("export", help="save pictures as PNG or DDS")
     p.add_argument("target", help="data/char/brodi1_suit.xsh, or ...#suit / ...#0 for one picture")
     p.add_argument("out", help="a .png or .dds file for one picture, else a folder")
-    p = sub.add_parser("pack", help="make a texture package from your pictures")
-    p.add_argument("--out", required=True, help="the folder to save the package in (e.g. mods/skins)")
+    p = sub.add_parser("pack", help="make a texture package (one outfit or board, or a pack of many)")
+    p.add_argument("--out", required=True, help="the folder to save the package in (e.g. mods/boards)")
     p.add_argument("--title", required=True)
     p.add_argument("--author", default="")
     p.add_argument("--description", default="")
     p.add_argument("--version", default="1.0")
     p.add_argument("--lossless", action="store_true", help="32-bit pictures instead of the game's formats")
-    p.add_argument("pictures", nargs="+", help="<file>#<picture>=<your picture>, "
+    p.add_argument("--name", action="append", default=[], metavar="FILE=NAME",
+                   help="the name the game shows for the outfit or board of FILE, "
+                        "e.g. data/char/brodi1_bord.xsh=\"Element Alpine\" (repeat for each)")
+    p.add_argument("--folder", help="also every picture of this folder named as export names them")
+    p.add_argument("pictures", nargs="*", help="<file>#<picture>=<your picture>, "
                                                "e.g. data/char/brodi1_suit.xsh#suit=my_suit.png")
     a = ap.parse_args(argv)
 
@@ -683,16 +946,23 @@ def cli(argv):
             print(a.out)
             return 0
         os.makedirs(a.out, exist_ok=True)
-        base = os.path.splitext(ref.file_name)[0]
         for k, tex in enumerate(bank.textures):
             if i is None or k == i:
-                path = os.path.join(a.out, "%s_%s.png" % (base, tex.tag))
+                path = os.path.join(a.out, export_name(ref, tex) + ".png")
                 save_picture(tex.rgba(), tex, path)
                 print(path)
         return 0
 
     if a.cmd == "pack":
         edits = {}
+
+        def add(ref, i, pic_path, rgba=None):
+            tex = cat.bank(ref.target).textures[i]
+            rgba, note = fit_picture(read_picture(pic_path) if rgba is None else rgba, tex)
+            if note:
+                print("%s: %s" % (pic_path, note))
+            edits.setdefault(ref.target, {})[i] = rgba
+
         for spec in a.pictures:
             if "=" not in spec:
                 raise SystemExit("%s: expected <file>#<picture>=<your picture>" % spec)
@@ -701,21 +971,35 @@ def cli(argv):
             ref = cat.ref(target)
             if not ref or which is None:
                 raise SystemExit("%s: expected <file>#<picture>=<your picture>" % spec)
-            bank = cat.bank(ref.target)
-            i = find_index(bank, which)
-            rgba, note = fit_picture(read_picture(pic), bank.textures[i])
-            if note:
-                print("%s: %s" % (pic, note))
-            edits.setdefault(ref.target, {})[i] = rgba
+            add(ref, find_index(cat.bank(ref.target), which), pic)
+        if a.folder:
+            found, unknown = match_folder(cat, a.folder)
+            for path, ref, i in found:
+                tex = cat.bank(ref.target).textures[i]
+                rgba = read_picture(path)
+                if rgba.shape == (tex.h, tex.w, 4) and np.array_equal(rgba, tex.rgba()):
+                    continue
+                add(ref, i, path, rgba)
+            for u in unknown:
+                print("%s: not matched to a texture" % u)
+        names = {}
+        for spec in a.name:
+            if "=" not in spec:
+                raise SystemExit("--name %s: expected FILE=NAME" % spec)
+            target, name = spec.split("=", 1)
+            ref = cat.ref(target)
+            if not ref:
+                raise SystemExit("--name %s: no texture file %s" % (spec, target))
+            names[ref.item] = name
         try:
             kind, files = build_package(cat, edits, {"title": a.title, "author": a.author,
                                                      "description": a.description, "version": a.version},
-                                        lossless=a.lossless)
+                                        names, lossless=a.lossless)
         except PackageError as e:
             raise SystemExit(str(e))
         dest = os.path.join(a.out, safe_folder_name(a.title))
         write_package(dest, files)
-        print("%s package saved: %s" % (kind, dest))
+        print("%s package saved: %s (%s)" % (kind, dest, summary(cat, edits)))
         return 0
     return 1
 

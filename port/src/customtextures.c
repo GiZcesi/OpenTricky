@@ -47,7 +47,6 @@ static const char *const k_riders[N_RIDERS] = {
 };
 
 enum { K_SKIN, K_BOARD, K_UI };
-static const char *const k_kind_dir[3] = { "skins", "boards", "ui" };
 static const char *const k_kind_type[3] = { "skin", "board", "ui" };
 
 /* ---- JSON (just enough for texture.json and the choices) ---------------- */
@@ -250,25 +249,42 @@ typedef struct {
     PkgTex *tex;
 } PkgFile;
 
+/* One outfit, one board, or UI pictures of a package (texture.json "items"). */
 typedef struct {
+    int pkg;
     int kind;                    /* K_SKIN, K_BOARD, K_UI */
     int rider;                   /* 0..11, -1: another (anette, mmm, ...) */
     int slot;                    /* skin: outfit 1..7, 0 every outfit; board: 1..12 */
-    char folder[64];             /* its name (the choices name it) */
-    char title[64], author[64], desc[200], version[32];
+    char name[64];               /* the name the game shows for it, "" the package's title */
     int nfile;
     PkgFile *files;
     int active, broken;
+} Item;
+
+typedef struct {
+    char folder[64];             /* its name (the choices name it) */
+    char title[64], author[64], desc[200], version[32];
+    int first, nitem;            /* its items: s_item[first .. first + nitem) */
 } Pkg;
 
 static Pkg *s_pkg;
-static int s_npkg, s_nkind[3];
+static int s_npkg;
+static Item *s_item;
+static int s_nitem, s_nkind[3];
 
 static int rider_index(const char *name)
 {
     int i;
     for (i = 0; i < N_RIDERS; i++)
         if (!_stricmp(name, k_riders[i])) return i;
+    return -1;
+}
+
+static int kind_index(const char *type)
+{
+    int k;
+    for (k = K_SKIN; k <= K_UI; k++)
+        if (!_stricmp(type, k_kind_type[k])) return k;
     return -1;
 }
 
@@ -284,20 +300,70 @@ static uint64_t hex64(const char *s)
     return v;
 }
 
-static void load_package(int kind, const WCHAR *dir, const WCHAR *folder)
+/* The "files" of an item: what each .xsh of the folder replaces. */
+static void read_files(const Json *files, const WCHAR *dir, const WCHAR *folder, Item *it)
+{
+    int i, k;
+    if (!files || files->type != 4 || files->n <= 0) return;
+    if (!(it->files = (PkgFile *)calloc((size_t)files->n, sizeof *it->files))) return;
+    for (i = 0; i < files->n; i++) {
+        const Json *f = &files->items[i], *tex = json_get(f, "textures");
+        char name[MAX_PATH];
+        WCHAR wname[MAX_PATH];
+        PkgFile *pf = &it->files[it->nfile];
+        json_text(f, "file", name, sizeof name);
+        if (!name[0] || strchr(name, '\\') || strchr(name, '/') || strstr(name, "..") ||
+            !tex || tex->type != 4 || !tex->n)
+            continue;
+        MultiByteToWideChar(CP_UTF8, 0, name, -1, wname, MAX_PATH);
+        _snwprintf(pf->file, MAX_PATH, L"%ls\\%ls\\%ls", dir, folder, wname);
+        pf->file[MAX_PATH - 1] = 0;
+        if (!(pf->tex = (PkgTex *)calloc((size_t)tex->n, sizeof *pf->tex))) continue;
+        for (k = 0; k < tex->n; k++) {
+            const Json *t = &tex->items[k], *keys = json_get(t, "keys");
+            PkgTex *pt = &pf->tex[pf->ntex];
+            int q;
+            pt->index = json_int(t, "index", -1);
+            pt->gw = (uint32_t)json_int(t, "gameWidth", 0);
+            pt->gh = (uint32_t)json_int(t, "gameHeight", 0);
+            for (q = 0; keys && keys->type == 4 && q < keys->n && pt->nkeys < 4; q++)
+                if (keys->items[q].type == 3 && keys->items[q].str[0])
+                    pt->keys[pt->nkeys++] = hex64(keys->items[q].str);
+            if (pt->index >= 0 && pt->nkeys) pf->ntex++;
+        }
+        if (pf->ntex) it->nfile++;
+        else free(pf->tex);
+    }
+    if (!it->nfile) { free(it->files); it->files = NULL; }
+}
+
+static int add_item(const Item *it)
+{
+    Item *grown = (Item *)realloc(s_item, (size_t)(s_nitem + 1) * sizeof *grown);
+    if (!grown) return 0;
+    s_item = grown;
+    s_item[s_nitem++] = *it;
+    return 1;
+}
+
+/* A package folder. Format 2: its "items", each an outfit, a board or UI
+ * pictures with its own "type", "rider", "outfit" / "board", "name" and
+ * "files". Format 1: one item, "type", "rider", "outfit" and "files" at the
+ * top (its type, if it has none, from the folder it is in). */
+static void load_package(int dir_kind, const char *dir_name, const WCHAR *dir, const WCHAR *folder)
 {
     WCHAR path[MAX_PATH];
-    char *text;
+    char *text, type[16], rider[32];
     Json root;
-    const Json *files;
+    const Json *items;
     Pkg p, *grown;
-    char type[16], rider[32];
-    int i, k;
+    Item it;
+    int i;
 
     memset(&p, 0, sizeof p);
     _snwprintf(path, MAX_PATH, L"%ls\\%ls\\texture.json", dir, folder);
     path[MAX_PATH - 1] = 0;
-    if (!(text = read_file(path, 1u << 20, NULL))) return;
+    if (!(text = read_file(path, 4u << 20, NULL))) return;
     if (!json_parse(text, &root, 0) || root.type != 5) {
         fprintf(stderr, "[CUSTOMTEX] %ls: texture.json could not be read\n", path);
         json_free(&root);
@@ -307,8 +373,6 @@ static void load_package(int kind, const WCHAR *dir, const WCHAR *folder)
     free(text);
     WideCharToMultiByte(CP_UTF8, 0, folder, -1, p.folder, sizeof p.folder, NULL, NULL);
     p.folder[sizeof p.folder - 1] = 0;
-    json_text(&root, "type", type, sizeof type);
-    json_text(&root, "rider", rider, sizeof rider);
     json_text(&root, "title", p.title, sizeof p.title);
     json_text(&root, "author", p.author, sizeof p.author);
     json_text(&root, "description", p.desc, sizeof p.desc);
@@ -318,66 +382,64 @@ static void load_package(int kind, const WCHAR *dir, const WCHAR *folder)
             p.title[i] = (unsigned char)p.folder[i] < 0x80 ? p.folder[i] : '?';
         p.title[i] = 0;
     }
-    p.kind = kind;                       /* the folder decides */
-    if (type[0] && _stricmp(type, k_kind_type[kind]))
-        fprintf(stderr, "[CUSTOMTEX] %s: a %s package in mods\\%s (used as a %s)\n",
-                p.folder, type, k_kind_dir[kind], k_kind_type[kind]);
-    p.rider = rider_index(rider);
-    p.slot = json_int(&root, "outfit", 0);
-    files = json_get(&root, "files");
-    if (files && files->type == 4 && files->n > 0) {
-        p.files = (PkgFile *)calloc((size_t)files->n, sizeof *p.files);
-        for (i = 0; p.files && i < files->n; i++) {
-            const Json *f = &files->items[i], *tex = json_get(f, "textures");
-            char name[MAX_PATH];
-            WCHAR wname[MAX_PATH];
-            PkgFile *pf = &p.files[p.nfile];
-            json_text(f, "file", name, sizeof name);
-            if (!name[0] || strchr(name, '\\') || strchr(name, '/') || strstr(name, "..") ||
-                !tex || tex->type != 4 || !tex->n)
+    p.first = s_nitem;
+    items = json_get(&root, "items");
+    if (items && items->type == 4) {
+        for (i = 0; i < items->n; i++) {
+            const Json *o = &items->items[i];
+            memset(&it, 0, sizeof it);
+            json_text(o, "type", type, sizeof type);
+            json_text(o, "rider", rider, sizeof rider);
+            if ((it.kind = kind_index(type)) < 0) {
+                fprintf(stderr, "[CUSTOMTEX] %s: item %d of type \"%s\" skipped\n", p.folder, i, type);
                 continue;
-            MultiByteToWideChar(CP_UTF8, 0, name, -1, wname, MAX_PATH);
-            _snwprintf(pf->file, MAX_PATH, L"%ls\\%ls\\%ls", dir, folder, wname);
-            pf->file[MAX_PATH - 1] = 0;
-            pf->tex = (PkgTex *)calloc((size_t)tex->n, sizeof *pf->tex);
-            for (k = 0; pf->tex && k < tex->n; k++) {
-                const Json *t = &tex->items[k], *keys = json_get(t, "keys");
-                PkgTex *pt = &pf->tex[pf->ntex];
-                int q;
-                pt->index = json_int(t, "index", -1);
-                pt->gw = (uint32_t)json_int(t, "gameWidth", 0);
-                pt->gh = (uint32_t)json_int(t, "gameHeight", 0);
-                for (q = 0; keys && keys->type == 4 && q < keys->n && pt->nkeys < 4; q++)
-                    if (keys->items[q].type == 3 && keys->items[q].str[0])
-                        pt->keys[pt->nkeys++] = hex64(keys->items[q].str);
-                if (pt->index >= 0 && pt->nkeys) pf->ntex++;
             }
-            if (pf->ntex) p.nfile++;
-            else free(pf->tex);
+            it.rider = rider_index(rider);
+            it.slot = json_int(o, it.kind == K_BOARD ? "board" : "outfit", json_int(o, "outfit", 0));
+            json_text(o, "name", it.name, sizeof it.name);
+            read_files(json_get(o, "files"), dir, folder, &it);
+            it.pkg = s_npkg;
+            if (it.nfile && add_item(&it)) p.nitem++;
         }
+    } else {
+        memset(&it, 0, sizeof it);
+        json_text(&root, "type", type, sizeof type);
+        json_text(&root, "rider", rider, sizeof rider);
+        it.kind = type[0] && kind_index(type) >= 0 ? kind_index(type) : dir_kind;
+        if (it.kind < 0) {
+            fprintf(stderr, "[CUSTOMTEX] %s: no type (skin, board or ui): skipped\n", p.folder);
+            json_free(&root);
+            return;
+        }
+        it.rider = rider_index(rider);
+        it.slot = json_int(&root, "outfit", 0);
+        read_files(json_get(&root, "files"), dir, folder, &it);
+        it.pkg = s_npkg;
+        if (it.nfile && add_item(&it)) p.nitem++;
     }
     json_free(&root);
-    if (!p.nfile) {
+    if (!p.nitem) {
         fprintf(stderr, "[CUSTOMTEX] %s: no picture to replace in texture.json\n", p.folder);
-        free(p.files);
         return;
     }
-    if (kind != K_UI && p.rider < 0)
-        fprintf(stderr, "[CUSTOMTEX] %s: rider \"%s\" has no outfit or board screen: it is never offered\n",
-                p.folder, rider);
     if (!(grown = (Pkg *)realloc(s_pkg, (size_t)(s_npkg + 1) * sizeof *grown))) {
-        for (i = 0; i < p.nfile; i++) free(p.files[i].tex);
-        free(p.files);
+        s_nitem = p.first;
         return;
     }
     s_pkg = grown;
     s_pkg[s_npkg++] = p;
-    s_nkind[kind]++;
-    if (kind == K_UI)
-        fprintf(stderr, "[CUSTOMTEX] ui package \"%s\" (%d files): always used\n", p.title, p.nfile);
-    else
-        fprintf(stderr, "[CUSTOMTEX] %s package \"%s\" (%d files): %s, %s %d\n", k_kind_type[kind], p.title,
-                p.nfile, p.rider >= 0 ? k_riders[p.rider] : rider, kind == K_SKIN ? "outfit" : "board", p.slot);
+    fprintf(stderr, "[CUSTOMTEX] package \"%s\" (mods\\%s\\%s): %d item%s\n", p.title, dir_name,
+            p.folder, p.nitem, p.nitem == 1 ? "" : "s");
+    for (i = p.first; i < p.first + p.nitem; i++) {
+        const Item *q = &s_item[i];
+        s_nkind[q->kind]++;
+        if (q->kind == K_UI)
+            fprintf(stderr, "[CUSTOMTEX]   ui pictures (%d files): always used\n", q->nfile);
+        else
+            fprintf(stderr, "[CUSTOMTEX]   %s %s %d%s%s%s (%d files)%s\n", q->rider >= 0 ? k_riders[q->rider] : "?",
+                    q->kind == K_SKIN ? "outfit" : "board", q->slot, q->name[0] ? " \"" : "", q->name,
+                    q->name[0] ? "\"" : "", q->nfile, q->rider < 0 ? ": no such rider, never offered" : "");
+    }
 }
 
 /* ---- Pictures (the package's .xsh) ---------------------------------------- */
@@ -460,27 +522,29 @@ static uint8_t *xsh_picture(const uint8_t *d, size_t n, int index, int *pw, int 
     return out;
 }
 
-/* Package i's pictures to the pump (owner i + 1). */
+
+/* Item i's pictures to the pump (owner i + 1). */
 static void activate(int i)
 {
-    Pkg *p = &s_pkg[i];
+    Item *it = &s_item[i];
+    const Pkg *p = &s_pkg[it->pkg];
     int f, t, k, shown = 0;
-    for (f = 0; f < p->nfile; f++) {
+    for (f = 0; f < it->nfile; f++) {
         size_t n = 0;
-        uint8_t *d = (uint8_t *)read_file(p->files[f].file, 256u << 20, &n);
+        uint8_t *d = (uint8_t *)read_file(it->files[f].file, 256u << 20, &n);
         if (!d) {
-            fprintf(stderr, "[CUSTOMTEX] \"%s\": %ls could not be read\n", p->title, p->files[f].file);
-            p->broken = 1;
+            fprintf(stderr, "[CUSTOMTEX] \"%s\": %ls could not be read\n", p->title, it->files[f].file);
+            it->broken = 1;
             continue;
         }
-        for (t = 0; t < p->files[f].ntex; t++) {
-            const PkgTex *pt = &p->files[f].tex[t];
+        for (t = 0; t < it->files[f].ntex; t++) {
+            const PkgTex *pt = &it->files[f].tex[t];
             int w = 0, h = 0, pic;
             uint8_t *bgra = xsh_picture(d, n, pt->index, &w, &h);
             if (!bgra) {
                 fprintf(stderr, "[CUSTOMTEX] \"%s\": picture %d of %ls could not be read\n",
-                        p->title, pt->index, p->files[f].file);
-                p->broken = 1;
+                        p->title, pt->index, it->files[f].file);
+                it->broken = 1;
                 continue;
             }
             pic = modtex_put((uint32_t)i + 1u, pt->keys[0], pt->gw, pt->gh, -1, bgra, w, h);
@@ -491,7 +555,7 @@ static void activate(int i)
         }
         free(d);
     }
-    fprintf(stderr, "[CUSTOMTEX] \"%s\" in use: %d pictures\n", p->title, shown);
+    fprintf(stderr, "[CUSTOMTEX] \"%s\" %s in use: %d pictures\n", p->title, it->name[0] ? it->name : "", shown);
 }
 
 /* ---- Choices ---------------------------------------------------------------- */
@@ -500,6 +564,33 @@ static int s_skin[N_RIDERS][N_OUTFITS];    /* package, -1 the game's own */
 static int s_board[N_RIDERS][N_BOARDS];
 static int *s_override;                    /* the list's slot being tried, NULL none */
 static int s_override_pkg = -1;
+
+/* Item i serves a rider's outfit / board (slot from 0). Skin items of
+ * outfit 0 (heads, helmets) serve every outfit. */
+static int item_fits(const Item *it, int kind, int rider, int slot)
+{
+    if (it->kind != kind || it->rider != rider) return 0;
+    return it->slot == slot + 1 || (kind == K_SKIN && it->slot == 0);
+}
+
+static int pkg_fits(int pkg, int kind, int rider, int slot)
+{
+    int i;
+    for (i = s_pkg[pkg].first; i < s_pkg[pkg].first + s_pkg[pkg].nitem; i++)
+        if (item_fits(&s_item[i], kind, rider, slot)) return 1;
+    return 0;
+}
+
+/* The name a package shows for a rider's outfit / board: its item's own
+ * name, else the package's title. */
+static const char *pkg_name(int pkg, int kind, int rider, int slot)
+{
+    int i;
+    for (i = s_pkg[pkg].first; i < s_pkg[pkg].first + s_pkg[pkg].nitem; i++)
+        if (s_item[i].kind == kind && s_item[i].rider == rider && s_item[i].slot == slot + 1 && s_item[i].name[0])
+            return s_item[i].name;
+    return s_pkg[pkg].title;
+}
 
 static int choices_path(WCHAR *out, int tmp)
 {
@@ -513,11 +604,11 @@ static int choices_path(WCHAR *out, int tmp)
     return 1;
 }
 
-static int find_pkg(int kind, const char *folder)
+static int find_pkg(const char *folder)
 {
     int i;
     for (i = 0; i < s_npkg; i++)
-        if (s_pkg[i].kind == kind && !_stricmp(s_pkg[i].folder, folder)) return i;
+        if (!_stricmp(s_pkg[i].folder, folder)) return i;
     return -1;
 }
 
@@ -541,8 +632,8 @@ static void choices_load(void)
                 int slot = 0, pkg;
                 if (o->items[i].type != 3 || sscanf(o->keys[i], "%31s %d", name, &slot) != 2) continue;
                 r = rider_index(name);
-                pkg = find_pkg(kind, o->items[i].str);
-                if (r < 0 || pkg < 0) continue;
+                pkg = find_pkg(o->items[i].str);
+                if (r < 0 || pkg < 0 || !pkg_fits(pkg, kind, r, slot - 1)) continue;
                 if (kind == K_SKIN && slot >= 1 && slot <= N_OUTFITS) s_skin[r][slot - 1] = pkg;
                 if (kind == K_BOARD && slot >= 1 && slot <= N_BOARDS) s_board[r][slot - 1] = pkg;
             }
@@ -587,32 +678,37 @@ static void choices_save(void)
     if (fclose(f) == 0) MoveFileExW(tmp, path, MOVEFILE_REPLACE_EXISTING);
 }
 
-/* Every package that should be in use is, and no other: the ui ones, the
- * chosen ones, and the one being tried in the list. */
+/* Every item that should be in use is, and no other: the UI ones, the ones
+ * of the chosen packages for the outfits and boards they were chosen for,
+ * and the one being tried in the list. */
+static void want_slot(char *want, int pkg, int kind, int rider, int slot)
+{
+    int i;
+    if (pkg < 0) return;
+    for (i = s_pkg[pkg].first; i < s_pkg[pkg].first + s_pkg[pkg].nitem; i++)
+        if (item_fits(&s_item[i], kind, rider, slot)) want[i] = 1;
+}
+
 static void apply(void)
 {
     int i, r, s, changed = 0;
     char *want;
-    if (!s_npkg || !(want = (char *)calloc((size_t)s_npkg, 1))) return;
-    for (i = 0; i < s_npkg; i++) want[i] = s_pkg[i].kind == K_UI;
+    if (!s_nitem || !(want = (char *)calloc((size_t)s_nitem, 1))) return;
+    for (i = 0; i < s_nitem; i++) want[i] = s_item[i].kind == K_UI;
     for (r = 0; r < N_RIDERS; r++) {
-        for (s = 0; s < N_OUTFITS; s++) {
-            int pkg = s_override == &s_skin[r][s] ? s_override_pkg : s_skin[r][s];
-            if (pkg >= 0) want[pkg] = 1;
-        }
-        for (s = 0; s < N_BOARDS; s++) {
-            int pkg = s_override == &s_board[r][s] ? s_override_pkg : s_board[r][s];
-            if (pkg >= 0) want[pkg] = 1;
-        }
+        for (s = 0; s < N_OUTFITS; s++)
+            want_slot(want, s_override == &s_skin[r][s] ? s_override_pkg : s_skin[r][s], K_SKIN, r, s);
+        for (s = 0; s < N_BOARDS; s++)
+            want_slot(want, s_override == &s_board[r][s] ? s_override_pkg : s_board[r][s], K_BOARD, r, s);
     }
-    for (i = 0; i < s_npkg; i++) {
-        if (want[i] == s_pkg[i].active) continue;
+    for (i = 0; i < s_nitem; i++) {
+        if (want[i] == s_item[i].active) continue;
         if (want[i]) activate(i);
         else {
             modtex_drop((uint32_t)i + 1u);
-            fprintf(stderr, "[CUSTOMTEX] \"%s\" no longer in use\n", s_pkg[i].title);
+            fprintf(stderr, "[CUSTOMTEX] \"%s\" %s no longer in use\n", s_pkg[s_item[i].pkg].title, s_item[i].name);
         }
-        s_pkg[i].active = want[i];
+        s_item[i].active = want[i];
         changed = 1;
     }
     free(want);
@@ -621,24 +717,20 @@ static void apply(void)
 
 /* ---- Start --------------------------------------------------------------- */
 
-static int cmp_pkg(const void *a, const void *b)
-{
-    const Pkg *x = (const Pkg *)a, *y = (const Pkg *)b;
-    if (x->kind != y->kind) return x->kind - y->kind;
-    return _stricmp(x->title, y->title);
-}
-
 void customtextures_init(void)
 {
+    static const struct { const char *dir; int kind; } k_dirs[] = {
+        { "skins", K_SKIN }, { "boards", K_BOARD }, { "ui", K_UI }, { "packs", -1 }
+    };
     WCHAR exe[MAX_PATH], dir[MAX_PATH], pat[MAX_PATH], *slash;
     WIN32_FIND_DATAW fd;
     HANDLE h;
     DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH);
-    int kind;
+    size_t d;
     if (!n || n >= MAX_PATH || !(slash = wcsrchr(exe, L'\\'))) return;
     *slash = 0;
-    for (kind = K_SKIN; kind <= K_UI; kind++) {
-        _snwprintf(dir, MAX_PATH, L"%ls\\mods\\%hs", exe, k_kind_dir[kind]);
+    for (d = 0; d < sizeof k_dirs / sizeof k_dirs[0]; d++) {
+        _snwprintf(dir, MAX_PATH, L"%ls\\mods\\%hs", exe, k_dirs[d].dir);
         dir[MAX_PATH - 1] = 0;
         _snwprintf(pat, MAX_PATH, L"%ls\\*", dir);
         pat[MAX_PATH - 1] = 0;
@@ -646,13 +738,13 @@ void customtextures_init(void)
         if (h == INVALID_HANDLE_VALUE) continue;
         do {
             if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != L'.')
-                load_package(kind, dir, fd.cFileName);
+                load_package(k_dirs[d].kind, k_dirs[d].dir, dir, fd.cFileName);
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
     if (!s_npkg) return;
-    qsort(s_pkg, (size_t)s_npkg, sizeof *s_pkg, cmp_pkg);
-    printf("Texture mods: %d skins, %d boards, %d ui\n", s_nkind[K_SKIN], s_nkind[K_BOARD], s_nkind[K_UI]);
+    printf("Texture mods: %d packages (%d outfits, %d boards, %d ui)\n", s_npkg,
+           s_nkind[K_SKIN], s_nkind[K_BOARD], s_nkind[K_UI]);
     choices_load();
     apply();
 }
@@ -701,23 +793,96 @@ static int widget_slot(int kind, uint32_t w)
     return v < (uint32_t)(kind == K_SKIN ? N_OUTFITS : N_BOARDS) ? (int)v : -1;
 }
 
-/* Packages for a rider's outfit / board slot (from 0). */
-static int fits(const Pkg *p, int kind, int rider, int slot)
-{
-    if (p->kind != kind || p->rider != rider) return 0;
-    if (kind == K_SKIN) return p->slot == slot + 1 || p->slot == 0;
-    return p->slot == slot + 1;
-}
-
 static int any_for_rider(int kind, int rider)
 {
     int i;
-    for (i = 0; i < s_npkg; i++)
-        if (s_pkg[i].kind == kind && s_pkg[i].rider == rider) return 1;
+    for (i = 0; i < s_nitem; i++)
+        if (s_item[i].kind == kind && s_item[i].rider == rider) return 1;
     return 0;
 }
 
-/* The open list. */
+static int *slot_choice(int kind, int rider, int slot)
+{
+    return kind == K_SKIN ? &s_skin[rider][slot] : &s_board[rider][slot];
+}
+
+/* ---- The chosen package's name on the screen --------------------------------
+ *
+ * The focused entry's text widget (the name at the top: "Bamboo Peace", "Now
+ * and Zen") shows the chosen package's name for that outfit or board: its
+ * text (vtable +0xA8 SetText; the pointer is kept, at +0x104) points at a
+ * guest copy of the name, moved so that its middle is the game's name's
+ * (+0x70 is its left edge), as custommaps.c does for Select Venue. Put back
+ * when the entry loses the focus or the choice goes back to "Original";
+ * forgotten, never written back, when another screen takes over. */
+uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment);   /* kernel: guest heap */
+
+static struct {
+    uint32_t self, w, orig, x_layout, x_set;
+    float w_orig;
+    int pkg;
+} s_name;
+static uint32_t s_name_buf;
+
+static float u2f(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
+static uint32_t f2u(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
+
+static void name_forget(void) { memset(&s_name, 0, sizeof s_name); }
+
+static void name_restore(void)
+{
+    uint32_t w = s_name.w;
+    if (w >= 0x1000u) {
+        if (MEM32(w + 0x104u) == s_name_buf && s_name.orig >= 0x1000u) r3menu_set_text(w, s_name.orig);
+        if (MEM32(w + 0x70u) == s_name.x_set) MEM32(w + 0x70u) = s_name.x_layout;
+    }
+    name_forget();
+}
+
+static void name_centre(void)
+{
+    uint32_t w = s_name.w;
+    float wm = r3menu_text_width(w, s_name_buf);
+    if (wm <= 0.0f || s_name.w_orig <= 0.0f) { s_name.x_set = MEM32(w + 0x70u); return; }
+    s_name.x_set = f2u(u2f(s_name.x_layout) + (s_name.w_orig - wm) * 0.5f);
+    MEM32(w + 0x70u) = s_name.x_set;
+}
+
+static void name_update(uint32_t self, int kind)
+{
+    uint32_t w = focused_widget(self);
+    int rider = screen_rider(self), slot = widget_slot(kind, w), pkg, i;
+    const char *name;
+
+    if (s_name.w && s_name.self != self) name_forget();      /* another screen: never write to it */
+    pkg = rider >= 0 && slot >= 0 ? *slot_choice(kind, rider, slot) : -1;
+    if (s_name.w && (s_name.w != w || s_name.pkg != pkg)) name_restore();
+    if (pkg < 0 || w < 0x1000u) return;
+    if (!s_name_buf && !(s_name_buf = xbox_HeapAlloc(64, 16))) return;
+
+    if (s_name.w == w && MEM32(w + 0x104u) == s_name_buf) {
+        if (MEM32(w + 0x70u) != s_name.x_set) {              /* laid out again */
+            s_name.x_layout = MEM32(w + 0x70u);
+            name_centre();
+        }
+        return;
+    }
+    /* (Re)shown: the first time, or the game set its own text again. */
+    s_name.self = self;
+    s_name.w = w;
+    s_name.pkg = pkg;
+    s_name.orig = MEM32(w + 0x104u);
+    s_name.x_layout = MEM32(w + 0x70u);
+    s_name.w_orig = r3menu_text_width(w, s_name.orig);
+    name = pkg_name(pkg, kind, rider, slot);
+    for (i = 0; name[i] && i < 63; i++) MEM8(s_name_buf + (uint32_t)i) = (uint8_t)name[i];
+    MEM8(s_name_buf + (uint32_t)i) = 0;
+    r3menu_set_text(w, s_name_buf);
+    name_centre();
+}
+
+/* ---- The list ------------------------------------------------------------------ */
+
 static struct {
     int open, block;
     uint32_t self, w;
@@ -731,15 +896,17 @@ static R3Keys s_prev;
 static int s_up_was, s_down_was;
 static ULONGLONG s_up_next, s_down_next;
 
-static int *slot_choice(int kind, int rider, int slot)
-{
-    return kind == K_SKIN ? &s_skin[rider][slot] : &s_board[rider][slot];
-}
-
 static const char *item_title(int i, void *ctx)
 {
     (void)ctx;
-    return s_list.items[i] < 0 ? "Original" : s_pkg[s_list.items[i]].title;
+    return s_list.items[i] < 0 ? "Original" : pkg_name(s_list.items[i], s_list.kind, s_list.rider, s_list.slot);
+}
+
+static int cmp_entry(const void *a, const void *b)
+{
+    int x = *(const int *)a, y = *(const int *)b;
+    return _stricmp(pkg_name(x, s_list.kind, s_list.rider, s_list.slot),
+                    pkg_name(y, s_list.kind, s_list.rider, s_list.slot));
 }
 
 static void try_cursor(void)
@@ -778,6 +945,7 @@ int customtextures_update(uint32_t self)
     s_prev = k;
 
     if (s_list.open && s_list.self != self) return 0;        /* open on the other player's screen */
+    if (!s_list.open) name_update(self, kind);
     if (s_list.block) {                     /* the press that closed the list */
         if (k.a || k.b || k.l3) return 1;
         s_list.block = 0;
@@ -792,6 +960,7 @@ int customtextures_update(uint32_t self)
                     kind == K_SKIN ? "outfit" : "board", rider, slot);
             return 0;
         }
+        if (s_name.w) name_restore();       /* the list draws in its place; the game's name meanwhile */
         memset(&s_list, 0, sizeof s_list);
         s_list.self = self;
         s_list.player = MEM8(self + 0x27u);
@@ -799,9 +968,12 @@ int customtextures_update(uint32_t self)
         s_list.kind = kind;
         s_list.rider = rider;
         s_list.slot = slot;
-        s_list.items[s_list.n++] = -1;
         for (i = 0; i < s_npkg && s_list.n < (int)(sizeof s_list.items / sizeof s_list.items[0]); i++)
-            if (fits(&s_pkg[i], kind, rider, slot)) s_list.items[s_list.n++] = i;
+            if (pkg_fits(i, kind, rider, slot)) s_list.items[s_list.n++] = i;
+        qsort(s_list.items, (size_t)s_list.n, sizeof s_list.items[0], cmp_entry);
+        memmove(s_list.items + 1, s_list.items, (size_t)s_list.n * sizeof s_list.items[0]);
+        s_list.items[0] = -1;
+        s_list.n++;
         s_list.was = *slot_choice(kind, rider, slot);
         for (i = 0; i < s_list.n; i++)
             if (s_list.items[i] == s_list.was) s_list.cursor = i;
@@ -831,6 +1003,7 @@ int customtextures_update(uint32_t self)
         close_list(ae);
         s_list.block = 1;
         r3menu_show_prompts(self, R3MENU_SCREEN_PROMPTS);
+        name_update(self, kind);            /* the name of what is chosen now */
     }
     return 1;
 }
@@ -847,9 +1020,11 @@ void customtextures_prompts(uint32_t self, uint32_t mask_at)
     int kind = screen_kind(self), rider;
     static uint32_t s_told;
     /* Another screen of the same player (or of none) took over: the list
-     * closes and the slot's choice comes back. */
+     * closes and the slot's choice comes back; the name we showed belongs to
+     * a screen that may be gone. */
     if (s_list.open && s_list.self != self &&
         (kind < 0 || MEM8(self + 0x27u) == s_list.player)) close_list(0);
+    if (s_name.w && s_name.self != self) name_forget();
     if (!s_npkg || kind < 0) return;
     if (s_told != MEM32(mask_at) && MEM32(mask_at) != R3MENU_LIST_PROMPTS) {   /* the log only */
         s_told = MEM32(mask_at);
@@ -864,27 +1039,24 @@ void customtextures_prompts(uint32_t self, uint32_t mask_at)
 
 int customtextures_draw(uint32_t widget)
 {
-    uint32_t w = s_list.w, gbuf;
+    uint32_t w = s_list.w;
     char foot1[120], foot2[120];
     float cx = 320.0f, tw;
     const Pkg *p;
-    if (!s_list.open || widget != w || !MEM8(widget + 0x11u) || !(gbuf = r3menu_gbuf())) return 0;
-    {   /* the list's middle: the entry's own text's */
-        tw = r3menu_text_width(w, MEM32(w + 0x104u));
-        if (tw > 0.0f) {
-            float x;
-            uint32_t u = MEM32(w + 0x70u);
-            memcpy(&x, &u, 4);
-            cx = x + tw * 0.5f;
-        }
-    }
+    if (!s_list.open || widget != w || !MEM8(widget + 0x11u) || !r3menu_gbuf()) return 0;
+    tw = r3menu_text_width(w, MEM32(w + 0x104u));           /* the list's middle: the entry's own text's */
+    if (tw > 0.0f) cx = u2f(MEM32(w + 0x70u)) + tw * 0.5f;
     foot1[0] = foot2[0] = 0;
     if (s_list.n == 1) {
         _snprintf(foot1, sizeof foot1, "No %s for this %s yet", s_list.kind == K_SKIN ? "skins" : "boards",
                   s_list.kind == K_SKIN ? "outfit" : "board");
     } else if (s_list.items[s_list.cursor] >= 0) {
+        const char *name = item_title(s_list.cursor, NULL);
         p = &s_pkg[s_list.items[s_list.cursor]];
-        _snprintf(foot1, sizeof foot1, "%.100s", p->desc);
+        if (strcmp(name, p->title))                        /* a pack: its title, then what it says */
+            _snprintf(foot1, sizeof foot1, "%s%s%.80s", p->title, p->desc[0] ? " - " : "", p->desc);
+        else
+            _snprintf(foot1, sizeof foot1, "%.100s", p->desc);
         _snprintf(foot2, sizeof foot2, "%s%s%s%s", p->author[0] ? "Author: " : "", p->author,
                   p->version[0] ? "   Version " : "", p->version);
     } else {
