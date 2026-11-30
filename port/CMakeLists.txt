@@ -207,6 +207,7 @@ set(GAME_SOURCES
     src/ctlscheme.c
     src/ps2legend.c
     src/custommaps.c
+    src/customtextures.c
     src/extras_off.c
     src/fullfade.c
     src/hud_anchor.c

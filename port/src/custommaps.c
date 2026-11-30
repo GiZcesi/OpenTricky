@@ -58,6 +58,8 @@
 #include "kernel/xbox_file_hook.h"
 #include "controls.h"
 #include "custommaps.h"
+#include "r3menu.h"
+#include "customtextures.h"
 
 BOOL xbox_translate_path(const char *xbox_path, WCHAR *host_path_buf, DWORD buf_size);   /* kernel_path.c */
 
@@ -805,6 +807,7 @@ void hook_mkprompts_00086170(void)
     uint32_t self = g_ecx;
     if (s_n > 0 && mode_allowed() && MEM32(self) == VENUE_VTABLE && MEM32(g_esp + 4u) == VENUE_PROMPTS)
         MEM32(g_esp + 4u) = VENUE_PROMPTS | PROMPT_BIT;
+    customtextures_mkprompts(self, g_esp + 4u);   /* the outfit and board screens */
     g_ecx = self;
     sub_00086170();
 }
@@ -832,6 +835,8 @@ void hook_prompts_00085000(void)
          * when Select Venue comes back). */
         if (s_shown.self) memset(&s_shown, 0, sizeof s_shown);
         s_open = 0;
+        /* The outfit and board screens get their own R3 prompt (customtextures.c). */
+        customtextures_prompts(self, g_esp + 4u);
     }
     g_ecx = self;
     sub_00085000();
@@ -925,13 +930,17 @@ static void def_atlas(uint32_t mgr, uint32_t n, int k)
               k_cm_uv[k][0] + k_cm_uv[k][2] - 0.5f, k_cm_uv[k][1] + k_cm_uv[k][3] - 0.5f);
 }
 
-static void draw_list(uint32_t w)
+/* The list in place of text widget `w` (r3menu.h; also the texture mods'
+ * lists, customtextures.c): n rows from title(i), at most rows_max at once,
+ * centred on cx, and up to two smaller lines at the bottom of the panel. */
+void r3menu_draw(uint32_t w, int n, const char *(*title)(int i, void *ctx), void *ctx,
+                 int cursor, int *top, int rows_max, float cx, const char *foot1, const char *foot2)
 {
     uint32_t g = MEM32(GAME_GLOBALS), r, mgr = shapes(), base, font = MEM32(w + 0xF0u), a[4];
-    float cx, scale = u2f(MEM32(w + 0xF8u));
-    int i, layer, rows = s_n < LIST_ROWS ? s_n : LIST_ROWS;
+    float scale = u2f(MEM32(w + 0xF8u));
+    int i, layer, rows = n < rows_max ? n : rows_max;
 
-    if (g < 0x1000u || mgr < 0x1000u || font < 0x1000u || !gbuf_ready()) return;
+    if (n <= 0 || g < 0x1000u || mgr < 0x1000u || font < 0x1000u || !gbuf_ready()) return;
     r = MEM32(g + 0x720u);
     if (r < 0x1000u) return;
     base = guest_thisn(guest_fn(MEM32(MEM32(r) + 0xECu)), r, 0, NULL);
@@ -943,13 +952,11 @@ static void draw_list(uint32_t w)
     colour(PANEL_ALPHA, 0.0f, 0.0f, 0.0f);                     /* the panel */
     draw_shape(mgr, SHAPE_SOLID, PANEL_X0, PANEL_Y0, PANEL_X1 - PANEL_X0, PANEL_Y1 - PANEL_Y0, 0);
 
-    if (s_cursor < s_list_top) s_list_top = s_cursor;
-    if (s_cursor >= s_list_top + rows) s_list_top = s_cursor - rows + 1;
-    if (s_list_top > s_n - rows) s_list_top = s_n - rows;
-    if (s_list_top < 0) s_list_top = 0;
+    if (cursor < *top) *top = cursor;
+    if (cursor >= *top + rows) *top = cursor - rows + 1;
+    if (*top > n - rows) *top = n - rows;
+    if (*top < 0) *top = 0;
 
-    cx = s_shown.w == w && s_shown.w_venue > 0.0f
-       ? u2f(s_shown.x_layout) + s_shown.w_venue * 0.5f : 320.0f;
     /* The panel is drawn at the title's layer and the rest one layer either
      * side of it: drawn at the panel's own layer, nothing showed on top of it
      * (first test), and which side is "in front" is not known yet. Over the
@@ -957,11 +964,11 @@ static void draw_list(uint32_t w)
     for (layer = 0; layer < 2; layer++) {
     guest_this1(guest_fn(MEM32(MEM32(r) + 0xE8u)), r, base + MEM32(w + 0x60u) + (layer ? 0xFFFFFFFFu : 1u));
     for (i = 0; i < rows; i++) {
-        int k = s_list_top + i;
+        int k = *top + i;
         float tw;
-        gput(s_gbuf + GBUF_TITLE, s_maps[k].title, TITLE_MAX);
+        gput(s_gbuf + GBUF_TITLE, title(k, ctx), TITLE_MAX);
         tw = text_width(w, s_gbuf + GBUF_TITLE);
-        if (k == s_cursor) colour(1.0f, 0.953f, 0.729f, 0.106f);   /* the widgets' focused gold */
+        if (k == cursor) colour(1.0f, 0.953f, 0.729f, 0.106f);     /* the widgets' focused gold */
         else colour(1.0f, 1.0f, 1.0f, 1.0f);
         a[0] = s_gbuf + GBUF_TITLE;
         a[1] = f2u(scale);
@@ -969,14 +976,27 @@ static void draw_list(uint32_t w)
         a[3] = f2u(LIST_Y0 + LIST_PITCH * (float)i);
         guest_thisn(sub_000C2610, font, 4, a);
     }
+    for (i = 0; i < 2; i++) {                                  /* the lines at the bottom */
+        const char *t = i ? foot2 : foot1;
+        float tw;
+        if (!t || !t[0]) continue;
+        gput(s_gbuf + GBUF_TITLE, t, 120);
+        a[1] = f2u(scale * 0.7f);
+        tw = text_width(w, s_gbuf + GBUF_TITLE);
+        colour(1.0f, 0.85f, 0.85f, 0.85f);
+        a[0] = s_gbuf + GBUF_TITLE;
+        a[2] = f2u(320.0f - (tw > 0.0f ? tw * 0.7f : 0.0f) * 0.5f);
+        a[3] = f2u(PANEL_Y1 - 62.0f + 26.0f * (float)i);
+        guest_thisn(sub_000C2610, font, 4, a);
+    }
 
     {                                                          /* arrows and scroll bar, always */
         /* The track is one fixed piece between the arrows; the piece on it
-         * moves with the map selected: at the top for the first map, at
+         * moves with the entry selected: at the top for the first entry, at
          * the bottom for the last. */
         float ty0 = PANEL_Y0 + 12.0f + ARROW_SIZE + 6.0f, ty1 = PANEL_Y1 - 12.0f - ARROW_SIZE - 6.0f;
         float th = THUMB_H, bx = ARROW_X + (ARROW_SIZE - BAR_W) * 0.5f;
-        float tt = ty0 + (s_n > 1 ? (ty1 - ty0 - th) * (float)s_cursor / (float)(s_n - 1) : 0.0f);
+        float tt = ty0 + (n > 1 ? (ty1 - ty0 - th) * (float)cursor / (float)(n - 1) : 0.0f);
         colour(1.0f, 1.0f, 1.0f, 1.0f);
         draw_shape(mgr, SHAPE_ARROW, ARROW_X, PANEL_Y0 + 12.0f, ARROW_SIZE, ARROW_SIZE, 0);
         draw_shape(mgr, SHAPE_ARROW, ARROW_X, PANEL_Y1 - 12.0f - ARROW_SIZE, ARROW_SIZE, ARROW_SIZE, 2);
@@ -994,8 +1014,17 @@ static void draw_list(uint32_t w)
         draw_shape(mgr, SHAPE_THUMB, bx, tt, BAR_W, th, 0);
     }
     }
-    gput(s_gbuf + GBUF_TITLE, s_maps[s_cursor].title, TITLE_MAX);   /* the title widget's text */
+    gput(s_gbuf + GBUF_TITLE, title(cursor, ctx), TITLE_MAX);   /* the title widget's text */
     guest_this1(guest_fn(MEM32(MEM32(r) + 0xE8u)), r, base);
+}
+
+static const char *map_title(int i, void *ctx) { (void)ctx; return s_maps[i].title; }
+
+static void draw_list(uint32_t w)
+{
+    float cx = s_shown.w == w && s_shown.w_venue > 0.0f
+             ? u2f(s_shown.x_layout) + s_shown.w_venue * 0.5f : 320.0f;
+    r3menu_draw(w, s_n, map_title, NULL, s_cursor, &s_list_top, LIST_ROWS, cx, NULL, NULL);
 }
 
 /* ---- The preview -------------------------------------------------------------
@@ -1195,6 +1224,11 @@ void hook_tdraw_000A68B0(void);
 void hook_tdraw_000A68B0(void)
 {
     uint32_t self = g_ecx;
+    if (customtextures_draw(self)) {        /* a texture mods' list (customtextures.c) */
+        g_ecx = self;
+        g_esp += 4;
+        return;
+    }
     if (s_open && s_shown.w && self == s_shown.w && MEM8(self + 0x11u)) {
         static int s_logged;
         if (!s_logged) {
@@ -1242,7 +1276,7 @@ static const char *mode_name(uint32_t m)
  * later). The field keeps its name: "the stick press that opens it". */
 #define OPEN_BUTTON 0x80u         /* XInput RIGHT_THUMB */
 
-typedef struct { int l3, a, b, up, down; } Keys;
+typedef R3Keys Keys;      /* r3menu.h */
 
 static void merge(Keys *k, const ControlsPad *p)
 {
@@ -1292,6 +1326,12 @@ void hook_update_00085D50(void)
     Keys k;
     int l3e, ae, be, v;
 
+    if (customtextures_screen(self)) {      /* the outfit and board screens: their own R3 lists */
+        if (customtextures_update(self)) { g_esp += 4; return; }
+        g_ecx = self;
+        sub_00085D50();
+        return;
+    }
     if (s_n <= 0 || MEM32(self) != VENUE_VTABLE) { sub_00085D50(); return; }
     poll(&k);
     l3e = k.l3 && !s_prev.l3;
@@ -1644,18 +1684,42 @@ void hook_accept_000987A0(void)
     if (custom && s_redir[0]) rec_in((int)MEM32(PROFILE + 0x2D40u), s_chosen);   /* the course the race is set to */
 }
 
+/* ---- The R3 list for the texture mods (r3menu.h) ----------------------------- */
+
+uint32_t r3menu_gbuf(void) { return gbuf_ready() ? s_gbuf : 0; }
+float r3menu_text_width(uint32_t w, uint32_t str) { return text_width(w, str); }
+void r3menu_poll(R3Keys *k) { poll(k); }
+int r3menu_repeat(int held, int *was, ULONGLONG *next) { return repeat(held, was, next); }
+void r3menu_move_sound(uint32_t self) { move_sound(self); }
+void r3menu_show_prompts(uint32_t self, uint32_t mask) { guest_this1(hook_prompts_00085000, self, mask); }
+
+/* As prompt_custom, with another text (at most 19 letters). */
+int r3menu_prompt(uint32_t self, const char *text)
+{
+    uint32_t row, i;
+    if (!gbuf_ready() || MEM32(PROMPT_ROW) != PROMPT_BIT) return 0;
+    row = prompt_row(self, PROMPT_BIT);
+    if (!row) return 0;
+    for (i = 0; text[i] && i < 19u; i++) MEM16(s_gbuf + GBUF_PROMPT + 2u * i) = (uint16_t)(uint8_t)text[i];
+    MEM16(s_gbuf + GBUF_PROMPT + 2u * i) = 0;
+    prompt_set(row, SHAPE_LSTICK, ID_PROMPT);
+    return 1;
+}
+
 void (*custommaps_lookup(unsigned int xbox_va))(void)
 {
-    if (s_n <= 0) return 0;
+    if (s_n <= 0 && customtextures_count() <= 0) return 0;
+    /* Shared with the texture mods' R3 lists (customtextures.c). */
     if (xbox_va == 0x00085D50u) return hook_update_00085D50;
-    if (xbox_va == 0x00099600u) return hook_focus_00099600;
-    if (xbox_va == 0x00099530u) return hook_enter_00099530;
-    if (xbox_va == 0x000995E0u) return hook_resume_000995E0;
-    if (xbox_va == 0x000987A0u) return hook_accept_000987A0;
     if (xbox_va == 0x00085000u) return hook_prompts_00085000;
     if (xbox_va == 0x00086170u) return hook_mkprompts_00086170;
     if (xbox_va == 0x0014FEC0u) return hook_loc_0014FEC0;
     if (xbox_va == 0x000A68B0u) return hook_tdraw_000A68B0;
+    if (s_n <= 0) return 0;
+    if (xbox_va == 0x00099600u) return hook_focus_00099600;
+    if (xbox_va == 0x00099530u) return hook_enter_00099530;
+    if (xbox_va == 0x000995E0u) return hook_resume_000995E0;
+    if (xbox_va == 0x000987A0u) return hook_accept_000987A0;
     if (xbox_va == 0x000812D0u) return hook_screen_000812D0;
     if (xbox_va == 0x0006C9A0u) return hook_results_0006C9A0;
     if (xbox_va == 0x000E5990u) return hook_save_000E5990;

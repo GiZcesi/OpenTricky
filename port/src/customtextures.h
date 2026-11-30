@@ -1,0 +1,46 @@
+/* customtextures -- texture mods made with tools/customtextures (the texture
+ * tool): mods\skins, mods\boards and mods\ui beside the executable.
+ *
+ * A package is a folder mods\<skins|boards|ui>\<package>\ with
+ *   texture.json   title, author, description, version, type (skin, board,
+ *                  ui), rider and outfit or board, and per bank of the game
+ *                  it changes ("target") its file here and the pictures it
+ *                  replaces: their index and the keys of the game's pictures
+ *   <bank>.xsh     the game's bank with the new pictures (DXT1/3/5, 32-bit)
+ *   preview.png    (not used by the game)
+ *
+ * The game's textures are replaced as they are sent to the GPU, matched by
+ * key (nv2a_modtex.h): nothing on the disc changes.
+ *   - ui packages are used whenever they are installed;
+ *   - a skin is chosen for a rider's outfit with R3 on the outfit screen, a
+ *     board for a rider's board with R3 on the board screen. The list shows
+ *     "Original" and the packages made for that outfit or board; moving
+ *     through it shows each on the rider at once, select keeps it, previous
+ *     (or R3) puts the earlier choice back. Choices are kept in
+ *     custom_texture_choices.json beside the saves.
+ * No package: nothing is hooked and nothing is looked up. */
+#ifndef CUSTOMTEXTURES_H
+#define CUSTOMTEXTURES_H
+
+#include <stdint.h>
+
+/* Finds the packages and uses the ui ones and the choices saved. Call once,
+ * before the title starts. */
+void customtextures_init(void);
+/* The packages found (0: none, nothing to hook). */
+int customtextures_count(void);
+
+/* From the hooks of custommaps.c (r3menu.h), for every screen: */
+/* 1 when `self` is the outfit or board screen. */
+int customtextures_screen(uint32_t self);
+/* Its per-frame update: 1 when the frame was the list's (the screen's own
+ * update must not run). */
+int customtextures_update(uint32_t self);
+/* The prompts it is making (once) / showing: the mask is at guest address
+ * `mask_at`; the R3 row is added to it when there is something to choose. */
+void customtextures_mkprompts(uint32_t self, uint32_t mask_at);
+void customtextures_prompts(uint32_t self, uint32_t mask_at);
+/* A text widget's draw: 1 when the list was drawn in its place. */
+int customtextures_draw(uint32_t widget);
+
+#endif
