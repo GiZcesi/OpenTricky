@@ -148,7 +148,7 @@ def convert_lights(pbd,scale_sun_ambient=1.0,fix_params=False,order=None):
             struct.pack_into('<If',b,92*i+80,*RETAIL_LIGHT_TAIL[t]); fixed+=1
     return bytes(b)
 
-def instance_lighting(pbd,lights,mode='derived',sun_scale=1.0):
+def instance_lighting(pbd,lights,mode='derived',sun_scale=1.0,base_ambient=None):
     """Xbox instance bytes 116 (extra colour) and 132 (brightness), from the PS2 baked colours (rule found 2026-11-29).
     EA's PS2 tool baked: colour1 = sun*128 * (1-e) * b, ambient = 256*e + (1-e)*k*B (B = the course's base ambient,
     k a per-instance scale); the Xbox stores e as a grey 0xFFggg (g = floor(e*255)) and b as a float.
@@ -159,6 +159,7 @@ def instance_lighting(pbd,lights,mode='derived',sun_scale=1.0):
     amb=[struct.unpack_from('<3f',d,base+256*i+176) for i in range(n)]
     cand=[a for a in amb if a!=(256.0,256.0,256.0) and any(a)]
     B=np.array(max(set(cand),key=cand.count)) if cand else None
+    if base_ambient is not None: B=np.array(base_ambient)   # the course's base ambient, when its instances are not all here
     out=[]
     for i in range(n):
         c=np.array(struct.unpack_from('<12f',d,base+256*i+128)); a=np.array(amb[i]); c1=c[0:3]
@@ -175,12 +176,12 @@ def instance_lighting(pbd,lights,mode='derived',sun_scale=1.0):
         out.append((extra,b) if mode!='fullbright' else (0xFFFFFFFF,1.0))
     return out
 
-def convert_instances(pbd,mode='derived',sun_scale=1.0,order=None,slots='none'):
+def convert_instances(pbd,mode='derived',sun_scale=1.0,order=None,slots='none',base_ambient=None):
     d=pbd.d; lights=[]
     for i in range(pbd.n_light):
         b=pbd.off['light']+92*i
         lights.append(dict(type=struct.unpack_from('<I',d,b)[0],col=struct.unpack_from('<3f',d,b+16)))
-    lit=instance_lighting(pbd,lights,mode,sun_scale); out=[]
+    lit=instance_lighting(pbd,lights,mode,sun_scale,base_ambient); out=[]
     LS=lights_of(pbd.d,pbd.H) if slots!='none' else None
     for i in range(pbd.n_inst):
         r=d[pbd.off['inst']+256*i:pbd.off['inst']+256*i+256]; x=bytearray(144)

@@ -16,33 +16,19 @@ This folder turns a map made in [Slopesmith](https://github.com/swax/OpenSlope) 
 |---|---|---|
 | OpenTricky built from the `custom-map-support` branch | playing custom maps | as usual |
 | [Python 3](https://www.python.org/downloads/) (tick **Add python.exe to PATH** when installing) | converting | installed on your PC |
-| `gari.big` from your own game | converting | `xbox\gari.big` in this folder |
-| Snowknife (Windows build) | only to convert a `.snowknife.zip` | `snowknife\` in this folder |
-| SSX Tricky PS2 (USA) ISO | only to convert a `.snowknife.zip` | `ps2\` in this folder |
+| your own SSX Tricky (USA) Xbox disc image | converting | where OpenTricky already uses it |
 
-`gari.big` is Garibaldi's course file. Copy it from your OpenTricky install: `game\data\models\gari.big`. The converter only reads one value from it. If this folder sits inside an OpenTricky install (`<install>\tools\custommaps`), it finds `gari.big` there on its own.
+The converter reads the course files (`data\models\gari.big`, and the course the map takes its sky from, for example `snow.big`) straight from your disc image. It uses the image OpenTricky is set up with (`settings.ini`), so there is nothing to copy. If it can't find one, copy `gari.big` and `snow.big` from the game's `data\models` folder into `xbox\` in this folder instead.
 
-numpy, a Python library the converter uses, is installed automatically the first time if it is missing.
+numpy and Pillow, the Python libraries the converter uses, are installed automatically the first time if they are missing.
 
-None of these files are in the repository, and the converter never modifies them.
+Nothing else is needed. The disc image is only ever read, and none of the game's files are in the repository.
 
 ## Converting a map
 
-Slopesmith can give you a map in two forms. Either works.
-
-### A: the map's `.snowknife.zip` (Slopesmith's export)
-
-1. Put Snowknife in `snowknife\` and your SSX Tricky PS2 (USA) ISO in `ps2\` (once).
+1. In Slopesmith, export the map. You get its `.snowknife.zip`.
 2. Drag the `.snowknife.zip` onto **`convert-map.cmd`**.
-3. Wait about a minute and a half: Snowknife builds the course first, then it is converted for OpenTricky.
-
-### B: the map's "Snowknife - Mod Manager" export (`.snowknife`)
-
-The course in this file has already been built, so neither Snowknife nor the PS2 ISO is needed.
-
-1. In Slopesmith, choose **Export** and then **Snowknife - Mod Manager**.
-2. Drag the `.snowknife` file onto **`convert-map.cmd`**. If you also have the map's `.snowknife.zip`, select both files and drag them on together, in any order. The `.snowknife.zip` adds the map's real title, author, description and title image; without it, these come from the `.snowknife` file, which has fewer details.
-3. Wait about 45 seconds.
+3. Wait about half a minute.
 
 ### Then
 
@@ -67,7 +53,7 @@ mods\
 
 Start the game: the maps are in the R3 list on Select Venue. A new map never needs a game rebuild.
 
-If something goes wrong, `convert-map.cmd` says what is missing. Snowknife's own messages are in `work\repack.log`.
+If something goes wrong, `convert-map.cmd` says what is missing.
 
 ## Map details (Slopesmith.json)
 
@@ -92,11 +78,12 @@ While you race a custom map, the results screen shows that map's own records. Be
 ## For developers
 
 - The game side is `port/src/custommaps.c`, together with `xboxrecomp/src/nv2a/nv2a_cmtex.c` and the list pictures in `xboxrecomp/src/nv2a/nv2a_btnicons.c`. The comments in those files explain each hook.
-- The converter is `converter/make_package.py`, which calls `converter/build_course.py` to turn the PS2 course into an Xbox `custom.big` with the stem `custom`. `lib/` holds the format code it uses.
+- The converter is `converter/make_package.py`. It reads the map's export and builds the Xbox `custom.big` (stem `custom`) with `lib/nc_package.py`: the course file (`nc_course.py`, with `nc_patches`, `nc_models`, `nc_instances`, `nc_materials`, `nc_texslots`, `nc_splines`, `nc_hash`), the world grid (`nc_ltg.py`), the course logic (`nc_ssfgen.py`, `nc_effects.py`), the AI and Show Off paths (`nc_paths.py`), the sounds (`nc_adl.py`) and the texture banks (`nc_textures.py`). The map is placed on Garibaldi as Snowknife does it: Garibaldi's own objects stay in the files (hidden) so every index still holds, and the map's are added after them.
 - You can also run the converter by hand:
 
   ```
-  python converter/make_package.py --auto <out maps folder> --xsf-donor <gari.big or gari.xsf> <.snowknife and/or .snowknife.zip>
+  python converter/make_package.py --auto <out maps folder> --xbox <disc image, or folder with gari.big> <map>.snowknife.zip
   ```
 
-- The plan is to read the `.snowknife.zip` directly from the player's Xbox game files, so that neither Snowknife nor the PS2 ISO is needed.
+- A Snowknife "Mod Manager" export (`.snowknife`) also still converts, through `converter/build_course.py`, if one is dropped instead.
+- The course building is a port of [Snowknife](https://github.com/swax/OpenSlope) and [SSX-Library](https://github.com/swax/SSX-Library) (both GPL-3.0); the comments in `lib/nc_*.py` name the parts each one follows.
