@@ -49,6 +49,7 @@
 #include <xbox/xboxrecomp.h>
 #include "kernel/xbox_xdvdfs.h"
 #include "kernel/xbox_file_hook.h"   /* xbox_file_set_override_dir */
+#include "custommaps.h"
 #include "launcher.h"
 #include "version.h"
 #include "hostui.h"
@@ -1465,6 +1466,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                 }
             }
         }
+        /* mods\maps next to the executable: custom map packages (custommaps.h). */
+        custommaps_init();
     }
 
 

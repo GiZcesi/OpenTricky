@@ -39,6 +39,12 @@ void xbox_file_add_hook(xbox_file_hook_match_fn match,
  * with ".." are never redirected. NULL or "" turns it off. */
 void xbox_file_set_override_dir(const wchar_t *dir);
 
+/* One game-disc path (relative, e.g. "data/models/custom.big"; case and slash
+ * direction ignored) served from one host file for read-only opens, before
+ * the override folder. A NULL or empty host removes the redirect. At most
+ * four at a time. */
+void xbox_file_set_redirect(const char *rel, const wchar_t *host);
+
 /* The same as xbox_file_add_hook (kept for the callers of one hook). */
 void xbox_file_set_hook(xbox_file_hook_match_fn match,
                         xbox_file_hook_rewrite_fn rewrite);
