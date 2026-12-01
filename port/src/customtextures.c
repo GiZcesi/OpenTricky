@@ -985,11 +985,12 @@ static int stream_ok(uint32_t s)
 /* 0x106C70 (the front end's loads, put on later: 0x1073D0) and 0x107200
  * (the race's, at once) take the same arguments: the character, 0/1, the
  * flags (LOAD_WHAT). */
+void sub_00107200(void);
 static void charload(void (*orig)(void), int sync)
 {
     uint32_t ch = MEM32(g_esp + 4u), d, src, rec, suit, b, k, at_addr[MF_N], was[MF_N];
     const Item *skin = NULL, *board = NULL;
-    int i, at = -1, free_at = -1, rider = -1, outfit = -1, n = 0, model, live;
+    int i, at = -1, free_at = -1, rider = -1, outfit = -1, n = 0, model, live, at_once = 0;
 
     if (!s_npkg || ch < 0x1000u || (d = MEM32(ch + CHAR_DESC)) < 0x1000u) { orig(); return; }
     for (i = 0; i < (int)(sizeof s_worn / sizeof s_worn[0]); i++) {
@@ -1015,6 +1016,18 @@ static void charload(void (*orig)(void), int sync)
         s_worn[at].shown = -1;
     }
     live = sync || (stream_ok(MEM32(g_ecx + 8u)) && !dressing());
+    /* In the menus, once their first loads are done, the front end's own
+     * loads (0x106C70) give a model with no parts. A model change there is
+     * put together at once instead, the way a race does it (0x107200: the
+     * files read by name, the rider built, same arguments), and the front end
+     * is told no load is pending (-1). */
+    if (!sync && s_menus_settled &&
+        (item_key(skin) != s_worn[at].skin || item_key(board) != s_worn[at].board || s_worn[at].want)) {
+        orig = sub_00107200;
+        sync = 1;
+        live = 1;
+        at_once = 1;
+    }
 
     /* A character model: a copy of the record with its numbers. */
     model = skin ? (OWN_CHARACTER(skin) ? MODEL_MMM : skin->model) : -1;   /* own: in Mix Master Mike's place */
@@ -1105,7 +1118,12 @@ static void charload(void (*orig)(void), int sync)
     }
     orig();
     for (i = n - 1; i >= 0; i--) MEM32(at_addr[i]) = was[i];
-    if (s_worn[at].pending) {
+    if (at_once) {
+        g_eax = 0xFFFFFFFFu;             /* 0x106C70's "no load": nothing for the front end to poll */
+        s_worn[at].pending = 0;
+        fprintf(stderr, "[CUSTOMTEX] character 0x%08X: model put together at once in the menus (record 0x%08X: body %u head %u)\n",
+                ch, rec, MEM32(rec + D_BODY), MEM32(rec + D_HEAD));
+    } else if (s_worn[at].pending) {
         s_worn[at].handle = g_eax;
         fprintf(stderr, "[CUSTOMTEX] character 0x%08X: model change loading (load %d, record 0x%08X: body %u head %u)\n",
                 ch, (int)g_eax, rec, MEM32(rec + D_BODY), MEM32(rec + D_HEAD));
@@ -1115,7 +1133,6 @@ static void charload(void (*orig)(void), int sync)
 void hook_charload_00106C70(void);
 void hook_charload_00106C70(void) { charload(sub_00106C70, 0); }
 
-void sub_00107200(void);
 void hook_raceload_00107200(void);
 void hook_raceload_00107200(void) { s_menus_settled = 0; s_area = 0; charload(sub_00107200, 1); }   /* the menus load afresh after the race */
 
