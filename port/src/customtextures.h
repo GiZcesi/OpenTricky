@@ -63,5 +63,7 @@ int customtextures_draw(uint32_t widget);
 /* 0x106C70, a rider put together (the outfit screen's and the race's):
  * the chosen character model, if any (hooked from custommaps_lookup). */
 void hook_charload_00106C70(void);
+/* 0x1073D0, a load put on its rider (the log). */
+void hook_apply_001073D0(void);
 
 #endif
