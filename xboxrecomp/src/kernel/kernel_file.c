@@ -1368,7 +1368,7 @@ static BOOL hook_try_open(PHANDLE FileHandle, PXBOX_OBJECT_ATTRIBUTES ObjectAttr
     memset(&info, 0, sizeof info);
     if (!NT_SUCCESS(xbox_NtQueryInformationFile(h, &io, &info, sizeof info,
                                                 XboxFileStandardInformation)) ||
-        info.EndOfFile.QuadPart <= 0 || info.EndOfFile.QuadPart > (16 << 20)) {   /* 16 MB: data\char\mdlxbx.big is 3.7 */
+        info.EndOfFile.QuadPart <= 0 || info.EndOfFile.QuadPart > (32 << 20)) {   /* 32 MB: data\char\texxbx.big is 21.6 */
         xbox_NtClose(h);
         return FALSE;
     }
