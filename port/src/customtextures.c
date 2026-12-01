@@ -1101,6 +1101,31 @@ void hook_raceload_00107200(void) { charload(sub_00107200, 1); }
  * (character select) -- +0x148 set, the update reloads the rider at once. */
 static int guest_ok(uint32_t a) { return (a >= 0x1000u && a < 0x08C00000u) || (a >= 0x80001000u && a < 0x88C00000u); }
 
+/* 0x12A200, the model stream's deleting destructor (thiscall, its flags; ret 4;
+ * reached only through its vtable). Opening the outfit / board screen deletes
+ * the front-end loader's model streams (+8, +0xC), and character select does
+ * not make them again: no model could load in the menus until a race. With
+ * model mods they are kept (a few kilobytes), so the menus load models. */
+void sub_0012A200(void);
+void hook_streamdel_0012A200(void);
+void hook_streamdel_0012A200(void)
+{
+    uint32_t obj = g_ecx, g, fe, L;
+    if (s_nmf_kind[ARC_MDL] || s_nmf_kind[ARC_BRD]) {
+        g = MEM32(GAME_GLOBALS);
+        if (guest_ok(g) && guest_ok(fe = MEM32(g + 0x730u)) && guest_ok(L = MEM32(fe + 0x14u)) &&
+            (obj == MEM32(L + 8u) || obj == MEM32(L + 0xCu))) {
+            static int said;
+            if (!said++) fprintf(stderr, "[CUSTOMTEX] the menus' model stream 0x%08X kept (models load on every menu screen)\n", obj);
+            g_eax = obj;
+            g_esp += 8;                      /* ret 4 */
+            return;
+        }
+    }
+    g_ecx = obj;
+    sub_0012A200();
+}
+
 void sub_0007FA00(void);
 void hook_feride_0007FA00(void);
 void hook_feride_0007FA00(void)
