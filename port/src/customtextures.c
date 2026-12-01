@@ -986,6 +986,8 @@ static int stream_ok(uint32_t s)
  * (the race's, at once) take the same arguments: the character, 0/1, the
  * flags (LOAD_WHAT). */
 void sub_00107200(void);
+void sub_00109AC0(void);
+#define CHAR_MODELS 0x7CCu   /* the character's model arena: bump-allocated, reset by 0x109AC0 */
 static void charload(void (*orig)(void), int sync)
 {
     uint32_t ch = MEM32(g_esp + 4u), d, src, rec, suit, b, k, at_addr[MF_N], was[MF_N];
@@ -1115,6 +1117,18 @@ static void charload(void (*orig)(void), int sync)
             MEM32(ix[k]) = g;
             n++;
         }
+    }
+    if (at_once) {
+        /* The model is built from the start of the character's arena: a
+         * build on top of the one there (the game only builds once per
+         * character) runs past its end. 0x109AC0 frees the parts' vertex
+         * buffers and resets it (thiscall, plain ret). */
+        uint32_t esp0 = g_esp, ecx0 = g_ecx;
+        g_ecx = ch + CHAR_MODELS;
+        PUSH32(g_esp, 0);
+        sub_00109AC0();
+        g_esp = esp0;
+        g_ecx = ecx0;
     }
     orig();
     for (i = n - 1; i >= 0; i--) MEM32(at_addr[i]) = was[i];
