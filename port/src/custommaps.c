@@ -1820,6 +1820,7 @@ void (*custommaps_lookup(unsigned int xbox_va))(void)
     if (xbox_va == 0x001073D0u) return hook_apply_001073D0;
     if (xbox_va == 0x00107200u) return hook_raceload_00107200;
     if (xbox_va == 0x0007FA00u) return hook_feride_0007FA00;   /* indirect only */
+    if (xbox_va == 0x0012A200u) return hook_streamdel_0012A200;   /* indirect only */
     if (s_n <= 0) return 0;
     if (xbox_va == 0x00099600u) return hook_focus_00099600;
     if (xbox_va == 0x00099530u) return hook_enter_00099530;

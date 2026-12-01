@@ -69,5 +69,7 @@ void hook_apply_001073D0(void);
 void hook_raceload_00107200(void);
 /* 0x7FA00, a front-end rider's update: a waiting model change reloaded where models load. */
 void hook_feride_0007FA00(void);
+/* 0x12A200, a model stream deleted: the menus' kept. */
+void hook_streamdel_0012A200(void);
 
 #endif
