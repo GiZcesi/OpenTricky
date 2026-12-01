@@ -2,7 +2,8 @@
 rem SPDX-License-Identifier: GPL-3.0-only
 rem OpenTricky -- quick rebuild: only what changed in port/src (and the launcher).
 rem   build-changes.bat
-rem Skips reading the disc image and translating the game again: the translated
+rem Skips reading the disc image. The game is translated again only when the
+rem hooks into it changed (it notices by itself); otherwise the translated
 rem code (port/src/recomp/gen) and the build folder from the last build.bat are
 rem reused, so only the changed files are compiled. Use build.bat for a full
 rem build (the first one, a new hook into the game's code, or a release).
@@ -23,7 +24,7 @@ if not exist "port\src\recomp\gen" goto full
 if not exist "dist\OpenTricky" goto full
 set "MSYSTEM=UCRT64"
 set "CHERE_INVOKING=1"
-"%MSYS2%\usr\bin\bash.exe" -lc "set -e; echo '== compiling the changes'; cmake --build port/build -j $(nproc); if [ -f port/build-launcher/CMakeCache.txt ]; then cmake --build port/build-launcher -j $(nproc); cp port/build-launcher/OpenTricky.exe dist/OpenTricky/; fi; cp 'port/build/SSX Tricky.exe' dist/OpenTricky/; echo; echo 'Done: dist/OpenTricky/SSX Tricky.exe updated.'"
+"%MSYS2%\usr\bin\bash.exe" -lc "set -e; H=$(grep -h 'xbox_va == 0x.*return hook_' port/src/*.c | sha1sum | cut -c1-40); if [ \"$(cat port/build/.hooks 2>/dev/null)\" != \"$H\" ]; then echo '== the game hooks changed: translating the game again (about 3 minutes)'; PYTHON=python bash port/tools/fork_regen.sh; echo $H > port/build/.hooks; fi; echo '== compiling the changes'; cmake --build port/build -j $(nproc); if [ -f port/build-launcher/CMakeCache.txt ]; then cmake --build port/build-launcher -j $(nproc); cp port/build-launcher/OpenTricky.exe dist/OpenTricky/; fi; cp 'port/build/SSX Tricky.exe' dist/OpenTricky/; echo; echo 'Done: dist/OpenTricky/SSX Tricky.exe updated.'"
 set ERR=%ERRORLEVEL%
 if not "%ERR%"=="0" echo Build failed (%ERR%). See the messages above.
 goto timer
