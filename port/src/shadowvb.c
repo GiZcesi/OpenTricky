@@ -157,9 +157,47 @@ void hook_shadowvb_000FE260(void)
     sub_000FE260();
 }
 
+/* A part's vertices name their bone matrix at +0x3C (0: the one before).
+ * After a rider's model is swapped in the menus (custom models), a part can
+ * be drawn whose vertex data no longer holds valid pointers; drawing it
+ * would read through them. Such a part is skipped for that frame. */
+#define PART_VERTS      0x50u      /* the part's vertex records, 64 bytes each */
+static int guest_ok(uint32_t a)
+{
+    return (a >= 0x1000u && a < 0x08C00000u) || (a >= 0x80001000u && a < 0x88C00000u);
+}
+
+static int part_ok(uint32_t part)
+{
+    uint32_t v, m, i, n;
+    if (!guest_ok(part) || !guest_ok(part + PART_EDGES + 2u)) return 0;
+    n = (uint32_t)(int32_t)(int16_t)MEM16(part + PART_EDGES);
+    if (n > 0x4000u) return 0;
+    if (!n) return 1;
+    v = MEM32(part + PART_VERTS);
+    if (!guest_ok(v) || !guest_ok(v + 64u * n - 1u)) return 0;
+    for (i = 0; i < n; i++, v += 64u) {
+        m = MEM32(v + 0x3Cu);
+        if (m && (!guest_ok(m) || !guest_ok(m + 0x3Fu))) return 0;
+    }
+    return 1;
+}
+
 void hook_shadowvb_001033D0(void);
 void hook_shadowvb_001033D0(void)
 {
+    {
+        uint32_t part = MEM32(g_esp + 4u);
+        if (!part_ok(part)) {
+            static unsigned said;
+            if (said++ < 8u)
+                fprintf(stderr, "[MEM] rider part %08X: vertex data not valid (edges %d, vertices %08X), not drawn this frame\n",
+                        part, guest_ok(part) ? (int)(int16_t)MEM16(part + PART_EDGES) : -1,
+                        guest_ok(part) ? MEM32(part + PART_VERTS) : 0u);
+            g_esp += 12u;                    /* skipped: ret 8 + fake return address */
+            return;
+        }
+    }
     if (s_nshadowless) {
         uint32_t part = MEM32(g_esp + 4u), slot = MEM32(part + PART_SLOT);
         if (slot < VB_SLOTS && s_shadowless[slot] == part) {
