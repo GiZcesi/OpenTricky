@@ -1095,16 +1095,23 @@ void sub_00107200(void);
 void hook_raceload_00107200(void);
 void hook_raceload_00107200(void) { charload(sub_00107200, 1); }
 
-/* A front-end screen other than the outfit / board one, each frame: a front-end
- * rider whose model change waits (chosen where models can't load) is reloaded
- * once here, where they can (character select). */
+/* Each game tick: a front-end rider whose model change waits (chosen on the
+ * outfit screen, where models can't load) is reloaded once the front end's
+ * loader can take models again (character select). */
+static int guest_ok(uint32_t a) { return (a >= 0x1000u && a < 0x08C00000u) || (a >= 0x80001000u && a < 0x88C00000u); }
+
 void customtextures_fe_tick(void)
 {
-    uint32_t g = MEM32(GAME_GLOBALS), fe, ch;
-    int i, s;
-    if (!s_npkg || g < 0x1000u || (fe = MEM32(g + 0x730u)) < 0x1000u) return;
+    uint32_t g, fe, ch, L;
+    int i, s, any = 0;
+    if (!s_npkg) return;
+    for (i = 0; i < (int)(sizeof s_worn / sizeof s_worn[0]) && !any; i++) any = s_worn[i].want && !s_worn[i].kicked;
+    if (!any) return;
+    g = MEM32(GAME_GLOBALS);
+    if (!guest_ok(g) || !guest_ok(fe = MEM32(g + 0x730u)) || !guest_ok(L = MEM32(fe + 0x14u))) return;
+    if (!guest_ok(MEM32(L + 8u)) || !stream_ok(MEM32(L + 8u))) return;   /* not where models load */
     for (s = 0; s < 12; s++) {
-        if ((ch = MEM32(fe + 0x1Cu + 4u * (uint32_t)s)) < 0x1000u) continue;
+        if (!guest_ok(ch = MEM32(fe + 0x1Cu + 4u * (uint32_t)s))) continue;
         for (i = 0; i < (int)(sizeof s_worn / sizeof s_worn[0]); i++)
             if (s_worn[i].ch == ch && s_worn[i].want && !s_worn[i].kicked) {
                 s_worn[i].kicked = 1;
