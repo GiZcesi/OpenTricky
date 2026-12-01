@@ -104,8 +104,12 @@ def model_points(model,read_obj):
 
 def load_export(e):
     J=lambda n,k:json.load(open(os.path.join(e,n)))[k]
+    try:
+        splines=J('Splines.json','Splines')
+    except FileNotFoundError:
+        splines=[]
     return dict(patches=J('Patches.json','Patches'),instances=J('Instances.json','Instances'),models=J('Models.json','Models'),
-                materials=J('Materials.json','Materials'),lights=J('Lights.json','Lights'),splines=J('Splines.json','Splines'),
+                materials=J('Materials.json','Materials'),lights=J('Lights.json','Lights'),splines=splines,
                 race=J('SOP.json','RaceLines')[0] if os.path.exists(os.path.join(e,'SOP.json')) else None)
 
 def build_xbd(export_dir,retail_xbd,retail_ltg,n_lightmaps,report=None):

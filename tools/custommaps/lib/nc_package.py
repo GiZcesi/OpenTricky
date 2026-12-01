@@ -45,6 +45,15 @@ def convert_ltg(d,order):
 def grey_page():
     a=np.zeros((16,16,4),np.uint8); a[...,:3]=153; a[...,3]=255; return a
 
+def missing_texture_page():
+    """Match Slopesmith's 64-pixel missing-texture checker."""
+    squares = np.arange(64) // 8
+    pink = (squares[:, None] + squares[None, :]) % 2 != 0
+    page = np.full((64, 64, 4), (25, 0, 25, 255), dtype=np.uint8)
+    page[pink] = (255, 0, 255, 255)
+    return page
+
+
 def build_big(export_dir,xbox_source,stem='custom',report=None):
     t0=time.time(); rep=report if report is not None else {}
     E=lambda n:os.path.join(export_dir,n)
@@ -71,7 +80,12 @@ def build_big(export_dir,xbox_source,stem='custom',report=None):
     alpha=json.load(open(E('TextureAlpha.overrides.json'))) if os.path.exists(E('TextureAlpha.overrides.json')) else {}
     retail=nc_textures.xsh_entries(g('.xsh')); entries_=list(retail)+[None]*(n_tex-len(retail)); by_slot={}
     for name,s in slots.items():
-        img=grey_page() if name==nc_texslots.UNTEXTURED else nc_textures.load_png(E(os.path.join('Textures',name)),alpha.get(name))
+        try:
+            img=grey_page() if name==nc_texslots.UNTEXTURED else nc_textures.load_png(
+                E(os.path.join('Textures',name)),alpha.get(name))
+        except FileNotFoundError:
+            print(f'warning: export is missing Textures/{name}; using the missing-texture checker')
+            img=missing_texture_page()
         by_slot[s]=img; entries_[s]=nc_textures.colour_entry(img)
     out['.xsh']=write_bank(stem,b'G295',entries_)
     terrain=sorted({lookup(p.get('TexturePath')) for p in patches})
