@@ -56,6 +56,7 @@
 #include "r3menu.h"
 #include "customtextures.h"
 #include "nv2a/nv2a_modtex.h"
+#include "kernel/xbox_file_hook.h"
 
 BOOL xbox_translate_path(const char *xbox_path, WCHAR *host_path_buf, DWORD buf_size);   /* kernel_path.c */
 
@@ -288,6 +289,7 @@ typedef struct {
     int slot;                    /* skin: outfit 1..7, 0 every outfit; board: 1..12 */
     char name[64];               /* the name the game shows for it, "" the package's title */
     int model;                   /* skin: the game's character model to wear (k_models), -1 none */
+    int mf[3];                   /* model files of the package (s_mf): body, head, board; -1 none */
     int nfile;
     PkgFile *files;
     int active, broken;
@@ -379,26 +381,89 @@ static int add_item(const Item *it)
     return 1;
 }
 
-/* An item's "model": "mmm", or { "character": "mmm" } -- one of the game's
- * own character models (k_models), worn in place of the rider's. -1 none. */
-static int read_model(const Json *o, const char *pkg, int kind)
+/* ---- Model files ----------------------------------------------------------------
+ *
+ * The .mxf files of the packages are appended to the game's archives as the
+ * title opens them (xbox_file_hook.h): body and head models to
+ * data\char\mdlxbx.big, board models to data\char\brdxbx.big, each a member
+ * "data/char/zzm<NN>.mxf" (c0fb archives: magic, header size - 4, count, then
+ * per member a 24-bit offset and size and its name; members RefPack, a file
+ * that is not is stored in RefPack's literal blocks; data at 128-byte steps).
+ * The rider's body / head / board name is pointed at the member while the
+ * rider is put together (hook_charload_00106C70). */
+#define MF_BODY        0
+#define MF_HEAD        1
+#define MF_BOARD       2
+#define MF_MAX         100
+
+typedef struct {
+    WCHAR path[MAX_PATH];
+    int board;                   /* in brdxbx.big, else mdlxbx.big */
+    uint32_t gname;              /* the guest "|data/char/zzm<NN>.mxf", 0 not made yet */
+} ModelFile;
+
+static ModelFile s_mf[MF_MAX];
+static int s_nmf, s_nmf_kind[2];
+
+static int add_model_file(const WCHAR *dir, const WCHAR *folder, const char *name, int board, const char *pkg)
 {
+    ModelFile *m;
+    WCHAR wname[MAX_PATH];
+    if (!name[0] || strchr(name, '\\') || strchr(name, '/') || strstr(name, "..")) return -1;
+    if (s_nmf >= MF_MAX) {
+        fprintf(stderr, "[CUSTOMTEX] %s: more than %d model files in all, %s not used\n", pkg, MF_MAX, name);
+        return -1;
+    }
+    m = &s_mf[s_nmf];
+    MultiByteToWideChar(CP_UTF8, 0, name, -1, wname, MAX_PATH);
+    _snwprintf(m->path, MAX_PATH, L"%ls\\%ls\\%ls", dir, folder, wname);
+    m->path[MAX_PATH - 1] = 0;
+    if (GetFileAttributesW(m->path) == INVALID_FILE_ATTRIBUTES) {
+        fprintf(stderr, "[CUSTOMTEX] %s: model file %s is missing\n", pkg, name);
+        return -1;
+    }
+    m->board = board;
+    m->gname = 0;
+    s_nmf_kind[board]++;
+    return s_nmf++;
+}
+
+/* An item's "model": "mmm", or an object with
+ *   "character": "mmm"            one of the game's own character models
+ *                                 (k_models), worn in place of the rider's;
+ *   "body": "body.mxf", "head": "head.mxf"   (skins) model files of the package;
+ *   "board": "board.mxf"          (boards) the board's model file. */
+static void read_model(const Json *o, const char *pkg, Item *it, const WCHAR *dir, const WCHAR *folder)
+{
+    static const char *const keys[3] = { "body", "head", "board" };
     const Json *m = json_get(o, "model");
-    char name[32];
-    int i;
-    if (!m) return -1;
+    char name[MAX_PATH];
+    int i, k;
+    it->model = it->mf[MF_BODY] = it->mf[MF_HEAD] = it->mf[MF_BOARD] = -1;
+    if (!m) return;
     if (m->type == 3) json_text(o, "model", name, sizeof name);
     else if (m->type == 5) json_text(m, "character", name, sizeof name);
     else name[0] = 0;
-    if (kind != K_SKIN) {
-        fprintf(stderr, "[CUSTOMTEX] %s: a model on a %s item is not used yet\n", pkg, k_kind_type[kind]);
-        return -1;
+    if (name[0] && it->kind != K_SKIN) {
+        fprintf(stderr, "[CUSTOMTEX] %s: a character model on a %s item is not used\n", pkg, k_kind_type[it->kind]);
+    } else if (name[0]) {
+        for (i = 0; i < N_MODELS && _stricmp(name, k_models[i]); i++) {}
+        if (i < N_MODELS) it->model = i;
+        else fprintf(stderr, "[CUSTOMTEX] %s: model \"%s\" is not one of the game's characters\n", pkg, name);
     }
-    for (i = 0; i < N_MODELS; i++)
-        if (!_stricmp(name, k_models[i])) return i;
-    fprintf(stderr, "[CUSTOMTEX] %s: model \"%s\" is not one of the game's characters\n", pkg, name);
-    return -1;
+    if (m->type != 5) return;
+    for (k = MF_BODY; k <= MF_BOARD; k++) {
+        json_text(m, keys[k], name, sizeof name);
+        if (!name[0]) continue;
+        if ((k == MF_BOARD) != (it->kind == K_BOARD)) {
+            fprintf(stderr, "[CUSTOMTEX] %s: a %s model on a %s item is not used\n", pkg, keys[k], k_kind_type[it->kind]);
+            continue;
+        }
+        it->mf[k] = add_model_file(dir, folder, name, k == MF_BOARD, pkg);
+    }
 }
+
+#define HAS_MODEL(it) ((it)->model >= 0 || (it)->mf[MF_BODY] >= 0 || (it)->mf[MF_HEAD] >= 0 || (it)->mf[MF_BOARD] >= 0)
 
 /* A package folder. Format 2: its "items", each an outfit, a board or UI
  * pictures with its own "type", "rider", "outfit" / "board", "name" and
@@ -451,10 +516,10 @@ static void load_package(int dir_kind, const char *dir_name, const WCHAR *dir, c
             it.rider = rider_index(rider);
             it.slot = json_int(o, it.kind == K_BOARD ? "board" : "outfit", json_int(o, "outfit", 0));
             json_text(o, "name", it.name, sizeof it.name);
-            it.model = read_model(o, p.folder, it.kind);
+            read_model(o, p.folder, &it, dir, folder);
             read_files(json_get(o, "files"), dir, folder, &it);
             it.pkg = s_npkg;
-            if ((it.nfile || it.model >= 0) && add_item(&it)) p.nitem++;
+            if ((it.nfile || HAS_MODEL(&it)) && add_item(&it)) p.nitem++;
         }
     } else {
         memset(&it, 0, sizeof it);
@@ -468,10 +533,10 @@ static void load_package(int dir_kind, const char *dir_name, const WCHAR *dir, c
         }
         it.rider = rider_index(rider);
         it.slot = json_int(&root, "outfit", 0);
-        it.model = read_model(&root, p.folder, it.kind);
+        read_model(&root, p.folder, &it, dir, folder);
         read_files(json_get(&root, "files"), dir, folder, &it);
         it.pkg = s_npkg;
-        if ((it.nfile || it.model >= 0) && add_item(&it)) p.nitem++;
+        if ((it.nfile || HAS_MODEL(&it)) && add_item(&it)) p.nitem++;
     }
     json_free(&root);
     if (!p.nitem) {
@@ -492,11 +557,13 @@ static void load_package(int dir_kind, const char *dir_name, const WCHAR *dir, c
         if (q->kind == K_UI)
             fprintf(stderr, "[CUSTOMTEX]   ui pictures (%d files): always used\n", q->nfile);
         else
-            fprintf(stderr, "[CUSTOMTEX]   %s %s %d%s%s%s (%d files%s%s)%s\n",
+            fprintf(stderr, "[CUSTOMTEX]   %s %s %d%s%s%s (%d files%s%s%s%s%s)%s\n",
                     q->rider >= 0 ? k_riders[q->rider] : q->rider == RIDER_ANY ? "every rider's" : "?",
                     q->kind == K_SKIN ? "outfit" : "board", q->slot, q->name[0] ? " \"" : "", q->name,
                     q->name[0] ? "\"" : "", q->nfile, q->model >= 0 ? ", model " : "",
-                    q->model >= 0 ? k_models[q->model] : "", q->rider == -1 ? ": no such rider, never offered" : "");
+                    q->model >= 0 ? k_models[q->model] : "", q->mf[MF_BODY] >= 0 ? ", body model" : "",
+                    q->mf[MF_HEAD] >= 0 ? ", head model" : "", q->mf[MF_BOARD] >= 0 ? ", board model" : "",
+                    q->rider == -1 ? ": no such rider, never offered" : "");
     }
 }
 
@@ -774,112 +841,286 @@ static void apply(void)
     if (changed) modtex_commit();
 }
 
-/* ---- Character models ---------------------------------------------------------- */
+/* ---- Character and board models ---------------------------------------------- */
 
 #define CHAR_DESC      0x494u    /* character: its record */
 #define DESC_SIZE      0x98u
+#define D_BOARD        0x60u
 #define D_SUIT         0x64u
 #define D_BODY         0x68u
 #define D_HEADTEX      0x6Cu
 #define D_HEAD         0x70u
 #define MMM_SUIT       84u       /* mmm1_suit / mmm1_boot */
+#define NAMES_BODY     0x1C1240u /* the model names: 13 bodies, 13 heads */
+#define NAMES_HEAD     0x1C1274u
+#define NAME_BOARD     0x1C181Cu /* board.mxf */
 #define LOAD_WHAT      0xDu      /* 0x106C70's third argument, its second byte */
 #define LOAD_MODELS    0x01u
+#define LOAD_BOARD     0x02u
 #define LOAD_HEAD      0x10u
 
 uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment);   /* kernel: guest heap */
 void sub_00106C70(void);
 
-/* The model a rider's outfit (from 0) wears: the chosen package's (or the
- * one being tried in the list), -1 the rider's own. */
-static int slot_model(int rider, int slot)
+/* The item of the package chosen for a rider's outfit / board (from 0), or
+ * of the one being tried in the list, that changes its model; NULL none. */
+static const Item *slot_item(int kind, int rider, int slot)
 {
-    int pkg = s_override == &s_skin[rider][slot] ? s_override_pkg : s_skin[rider][slot], i;
-    if (pkg < 0) return -1;
+    int *c = kind == K_SKIN ? &s_skin[rider][slot] : &s_board[rider][slot];
+    int pkg = s_override == c ? s_override_pkg : *c, i;
+    if (pkg < 0) return NULL;
     for (i = s_pkg[pkg].first; i < s_pkg[pkg].first + s_pkg[pkg].nitem; i++)
-        if (s_item[i].model >= 0 && item_fits(&s_item[i], K_SKIN, rider, slot)) return s_item[i].model;
-    return -1;
+        if (item_fits(&s_item[i], kind, rider, slot) &&
+            (kind == K_SKIN ? HAS_MODEL(&s_item[i]) : s_item[i].mf[MF_BOARD] >= 0))
+            return &s_item[i];
+    return NULL;
 }
 
-/* The characters wearing a model: the record the game gave them, and ours. */
-static struct { uint32_t ch, orig, copy; int model; } s_worn[24];
+static int item_key(const Item *it) { return it ? (int)(it - s_item) : -1; }
+
+/* The guest name of a model file's member, made on first use. */
+static uint32_t mf_name(int id)
+{
+    ModelFile *m = &s_mf[id];
+    char text[32];
+    int k;
+    if (!m->gname && (m->gname = xbox_HeapAlloc(32, 16)) != 0) {
+        _snprintf(text, sizeof text, "|data/char/zzm%02d.mxf", id);
+        text[sizeof text - 1] = 0;
+        for (k = 0; k < 32; k++) MEM8(m->gname + (uint32_t)k) = (uint8_t)text[k];
+    }
+    return m->gname;
+}
+
+/* The characters wearing a model: the record the game gave them and ours
+ * (a copy, for a character model), and what they wear (item_key). */
+static struct { uint32_t ch, orig, copy; int skin, board; } s_worn[24];
 
 /* 0x106C70 (thiscall, character at [esp + 4]): a rider is about to be put
  * together from [character + 0x494]. */
 void hook_charload_00106C70(void);
 void hook_charload_00106C70(void)
 {
-    uint32_t ch = MEM32(g_esp + 4u), d, src, suit, k;
-    int i, at = -1, free_at = -1, model = -1, rider = -1, outfit = -1;
+    uint32_t ch = MEM32(g_esp + 4u), d, src, rec, suit, b, k, at_addr[3], was[3];
+    const Item *skin = NULL, *board = NULL;
+    int i, at = -1, free_at = -1, rider = -1, outfit = -1, n = 0, model;
 
     if (!s_npkg || ch < 0x1000u || (d = MEM32(ch + CHAR_DESC)) < 0x1000u) { sub_00106C70(); return; }
     for (i = 0; i < (int)(sizeof s_worn / sizeof s_worn[0]); i++) {
         if (s_worn[i].ch == ch) at = i;
         else if (!s_worn[i].ch && free_at < 0) free_at = i;
     }
-    src = at >= 0 && d == s_worn[at].copy ? s_worn[at].orig : d;   /* loaded again with ours still on */
+    src = at >= 0 && s_worn[at].copy && d == s_worn[at].copy ? s_worn[at].orig : d;   /* loaded again with ours on */
     suit = MEM32(src + D_SUIT);
     if (suit < N_RIDERS * N_OUTFITS && MEM32(src + D_BODY) < N_RIDERS) {   /* not the cheat's Mix Master Mike */
         rider = (int)(suit / N_OUTFITS);
         outfit = (int)(suit % N_OUTFITS);
-        model = slot_model(rider, outfit);
+        skin = slot_item(K_SKIN, rider, outfit);
     }
-    if (model < 0) {
-        if (at >= 0) {
-            if (d == s_worn[at].copy) MEM32(ch + CHAR_DESC) = src;      /* back to the game's own */
-            if (s_worn[at].model >= 0) {
-                MEM8(g_esp + LOAD_WHAT) |= LOAD_MODELS | LOAD_HEAD;      /* the rider's own models again */
-                fprintf(stderr, "[CUSTOMTEX] %s outfit %d: the rider's own model again\n", k_riders[rider < 0 ? 0 : rider], outfit + 1);
-            }
-            s_worn[at].model = -1;
-        }
-        sub_00106C70();
-        return;
-    }
+    b = MEM32(src + D_BOARD);
+    if (b < N_RIDERS * N_BOARDS) board = slot_item(K_BOARD, (int)(b / N_BOARDS), (int)(b % N_BOARDS));
+    if (!skin && !board && at < 0) { sub_00106C70(); return; }
     if (at < 0) {
         if (free_at < 0) {
-            fprintf(stderr, "[CUSTOMTEX] too many riders wearing models: %s keeps the own\n", k_riders[rider]);
+            fprintf(stderr, "[CUSTOMTEX] too many riders wearing models: one keeps its own\n");
             sub_00106C70();
             return;
         }
         at = free_at;
+        memset(&s_worn[at], 0, sizeof s_worn[at]);
         s_worn[at].ch = ch;
-        s_worn[at].model = -1;
+        s_worn[at].skin = s_worn[at].board = -1;
     }
-    if (!s_worn[at].copy && !(s_worn[at].copy = xbox_HeapAlloc(DESC_SIZE, 16))) { sub_00106C70(); return; }
-    for (k = 0; k < DESC_SIZE; k += 4) MEM32(s_worn[at].copy + k) = MEM32(src + k);
-    s_worn[at].orig = src;
-    MEM32(s_worn[at].copy + D_BODY) = (uint32_t)model;
-    MEM32(s_worn[at].copy + D_HEAD) = (uint32_t)model;
-    MEM32(s_worn[at].copy + D_HEADTEX) = (uint32_t)model;
-    MEM32(s_worn[at].copy + D_SUIT) = model == MODEL_MMM ? MMM_SUIT : (uint32_t)(model * N_OUTFITS + outfit);
-    MEM32(ch + CHAR_DESC) = s_worn[at].copy;
-    if (s_worn[at].model != model) {
+
+    /* A character model: a copy of the record with its numbers. */
+    model = skin ? skin->model : -1;
+    if (model >= 0 && (s_worn[at].copy || (s_worn[at].copy = xbox_HeapAlloc(DESC_SIZE, 16)) != 0)) {
+        for (k = 0; k < DESC_SIZE; k += 4) MEM32(s_worn[at].copy + k) = MEM32(src + k);
+        s_worn[at].orig = src;
+        MEM32(s_worn[at].copy + D_BODY) = (uint32_t)model;
+        MEM32(s_worn[at].copy + D_HEAD) = (uint32_t)model;
+        MEM32(s_worn[at].copy + D_HEADTEX) = (uint32_t)model;
+        MEM32(s_worn[at].copy + D_SUIT) = model == MODEL_MMM ? MMM_SUIT : (uint32_t)(model * N_OUTFITS + outfit);
+        MEM32(ch + CHAR_DESC) = s_worn[at].copy;
+    } else if (s_worn[at].copy && d == s_worn[at].copy) {
+        MEM32(ch + CHAR_DESC) = src;                                    /* the game's own record again */
+    }
+    rec = MEM32(ch + CHAR_DESC);
+
+    /* What changed is loaded (the outfit screen asks only for the suit). */
+    if (item_key(skin) != s_worn[at].skin) {
         MEM8(g_esp + LOAD_WHAT) |= LOAD_MODELS | LOAD_HEAD;
-        fprintf(stderr, "[CUSTOMTEX] %s outfit %d wears the %s model (character 0x%08X, record 0x%08X: "
-                        "board %u suit %u body %u head %u/%u)\n", k_riders[rider], outfit + 1, k_models[model], ch, src,
-                MEM32(src + 0x60u), suit, MEM32(src + D_BODY), MEM32(src + D_HEADTEX), MEM32(src + D_HEAD));
+        if (skin)
+            fprintf(stderr, "[CUSTOMTEX] %s outfit %d wears \"%s\"%s%s%s%s (character 0x%08X, record 0x%08X: "
+                            "board %u suit %u body %u head %u/%u)\n", k_riders[rider], outfit + 1, s_pkg[skin->pkg].title,
+                    model >= 0 ? ": model " : "", model >= 0 ? k_models[model] : "",
+                    skin->mf[MF_BODY] >= 0 ? ", body file" : "", skin->mf[MF_HEAD] >= 0 ? ", head file" : "",
+                    ch, src, b, suit, MEM32(src + D_BODY), MEM32(src + D_HEADTEX), MEM32(src + D_HEAD));
+        else
+            fprintf(stderr, "[CUSTOMTEX] character 0x%08X: the rider's own model again\n", ch);
     }
-    s_worn[at].model = model;
+    if (item_key(board) != s_worn[at].board) {
+        MEM8(g_esp + LOAD_WHAT) |= LOAD_BOARD;
+        if (board)
+            fprintf(stderr, "[CUSTOMTEX] %s board %u: the model of \"%s\" (character 0x%08X)\n",
+                    k_riders[b / N_BOARDS], b % N_BOARDS + 1, s_pkg[board->pkg].title, ch);
+        else
+            fprintf(stderr, "[CUSTOMTEX] character 0x%08X: the game's own board model again\n", ch);
+    }
+    s_worn[at].skin = item_key(skin);
+    s_worn[at].board = item_key(board);
+
+    /* Model files: the names are the package's members while it loads. */
+    if (skin && skin->mf[MF_BODY] >= 0 && MEM32(rec + D_BODY) < N_MODELS && mf_name(skin->mf[MF_BODY]))
+        at_addr[n++] = NAMES_BODY + 4u * MEM32(rec + D_BODY);
+    if (skin && skin->mf[MF_HEAD] >= 0 && MEM32(rec + D_HEAD) < N_MODELS && mf_name(skin->mf[MF_HEAD]))
+        at_addr[n++] = NAMES_HEAD + 4u * MEM32(rec + D_HEAD);
+    if (board && mf_name(board->mf[MF_BOARD]))
+        at_addr[n++] = NAME_BOARD;
+    for (i = 0; i < n; i++) {
+        int id = at_addr[i] == NAME_BOARD ? board->mf[MF_BOARD]
+               : at_addr[i] >= NAMES_HEAD ? skin->mf[MF_HEAD] : skin->mf[MF_BODY];
+        was[i] = MEM32(at_addr[i]);
+        MEM32(at_addr[i]) = s_mf[id].gname;
+    }
     sub_00106C70();
+    for (i = n - 1; i >= 0; i--) MEM32(at_addr[i]) = was[i];
 }
 
-/* The outfit screen's rider (the front end's character for the player). */
+/* The outfit / board screen's rider shows the focused entry's model: when
+ * the choice changes (made, or tried in the list) the rider is put together
+ * again (+0x148 the outfit, +0x147 the board: 0x7EB30 / 0x7EB10). */
 static uint32_t screen_char(uint32_t self);
 
-/* The outfit screen shows the model of the focused outfit's choice: when it
- * changes (a choice made, or one tried in the list), the rider is put
- * together again. */
-static void model_preview(uint32_t self, int rider, int slot)
+static void model_preview(uint32_t self, int kind, int rider, int slot)
 {
-    static struct { uint32_t ch; int model; } seen[4];
-    int player = (int)(int8_t)MEM8(self + 0x27u), model;
+    static struct { uint32_t ch; int key; } seen[2][4];
+    int player = (int)(int8_t)MEM8(self + 0x27u), key;
     uint32_t ch = screen_char(self);
     if (player < 0 || player > 3 || rider < 0 || slot < 0 || ch < 0x1000u) return;
-    model = slot_model(rider, slot);
-    if (seen[player].ch == ch && seen[player].model != model) MEM8(ch + 0x148u) = 1;
-    seen[player].ch = ch;
-    seen[player].model = model;
+    key = item_key(slot_item(kind, rider, slot));
+    if (seen[kind][player].ch == ch && seen[kind][player].key != key)
+        MEM8(ch + (kind == K_SKIN ? 0x148u : 0x147u)) = 1;
+    seen[kind][player].ch = ch;
+    seen[kind][player].key = key;
+}
+
+/* ---- The archives, with the model files ------------------------------------------ */
+
+static uint32_t rdbe(const uint8_t *p, int n) { uint32_t v = 0; while (n--) v = v << 8 | *p++; return v; }
+static void wrbe(uint8_t *p, uint32_t v, int n) { while (n--) { p[n] = (uint8_t)v; v >>= 8; } }
+
+static int ends_with_ci(const char *s, const char *tail)
+{
+    size_t a = strlen(s), b = strlen(tail), i;
+    if (a < b) return 0;
+    for (i = 0; i < b; i++) {
+        char x = s[a - b + i], y = tail[i];
+        if (x == '/') x = '\\';
+        if ((x | 0x20) != (y | 0x20)) return 0;
+    }
+    return 1;
+}
+
+static int archive_match(const char *xbox_path)
+{
+    return (s_nmf_kind[0] && ends_with_ci(xbox_path, "\\data\\char\\mdlxbx.big")) ||
+           (s_nmf_kind[1] && ends_with_ci(xbox_path, "\\data\\char\\brdxbx.big"));
+}
+
+/* The archive with the model files of its kind appended; NULL: the game's own. */
+static void *archive_rewrite(const char *xbox_path, const void *data, uint32_t size, uint32_t *out_size)
+{
+    const uint8_t *d = (const uint8_t *)data;
+    int board = ends_with_ci(xbox_path, "\\data\\char\\brdxbx.big"), n, m = 0, i, ids[MF_MAX];
+    uint8_t *add[MF_MAX], *out;
+    size_t addn[MF_MAX], hdr, pos, q;
+    uint32_t off[MF_MAX + 64], len[MF_MAX + 64];
+    const char *nm[MF_MAX + 64];
+    char names[MF_MAX][24];
+
+    if (size < 6 || d[0] != 0xC0 || d[1] != 0xFB) return NULL;
+    n = (int)rdbe(d + 4, 2);
+    if (n > 64) return NULL;
+    for (q = 6, i = 0; i < n; i++) {                       /* the game's members */
+        if (q + 7 > size) return NULL;
+        off[i] = rdbe(d + q, 3);
+        len[i] = rdbe(d + q + 3, 3);
+        nm[i] = (const char *)d + q + 6;
+        q += 6;
+        while (q < size && d[q]) q++;
+        if (++q > size || off[i] + len[i] > size) return NULL;
+    }
+    for (i = 0; i < s_nmf; i++) {                          /* ours */
+        size_t fl = 0, w, p;
+        uint8_t *f;
+        if (s_mf[i].board != board) continue;
+        if (!(f = (uint8_t *)read_file(s_mf[i].path, 15u << 20, &fl))) {
+            fprintf(stderr, "[CUSTOMTEX] model file %ls could not be read\n", s_mf[i].path);
+            continue;
+        }
+        if (fl > 5 && f[1] == 0xFB && (f[0] == 0x10 || f[0] == 0x11 || f[0] == 0x90 || f[0] == 0x91)) {
+            add[m] = f;                                    /* RefPack already */
+            addn[m] = fl;
+        } else {                                           /* stored in literal blocks */
+            uint8_t *r = (uint8_t *)malloc(5 + fl + fl / 112 + 8);
+            if (!r) { free(f); continue; }
+            r[0] = 0x10; r[1] = 0xFB;
+            wrbe(r + 2, (uint32_t)fl, 3);
+            for (w = 5, p = 0; fl - p >= 4; ) {
+                size_t c = fl - p > 112 ? 112 : (fl - p) & ~(size_t)3;
+                r[w++] = (uint8_t)(0xE0 | ((c - 4) >> 2));
+                memcpy(r + w, f + p, c);
+                w += c;
+                p += c;
+            }
+            r[w++] = (uint8_t)(0xFC | (fl - p));
+            memcpy(r + w, f + p, fl - p);
+            w += fl - p;
+            free(f);
+            add[m] = r;
+            addn[m] = w;
+        }
+        _snprintf(names[m], sizeof names[m], "data/char/zzm%02d.mxf", i);
+        ids[m++] = i;
+    }
+    if (!m) return NULL;
+    for (hdr = 6, i = 0; i < n; i++) hdr += 6 + strlen(nm[i]) + 1;
+    for (i = 0; i < m; i++) hdr += 6 + strlen(names[i]) + 1;
+    pos = (hdr + 0x7F) & ~(size_t)0x7F;
+    {
+        size_t total = pos;
+        for (i = 0; i < n; i++) total = ((total + len[i] + 0x7F) & ~(size_t)0x7F);
+        for (i = 0; i < m; i++) total = ((total + addn[i] + 0x7F) & ~(size_t)0x7F);
+        if (total >= (1u << 24) || !(out = (uint8_t *)calloc(1, total))) {
+            fprintf(stderr, "[CUSTOMTEX] %s: the model files make it too big (%u bytes): the game's own\n", xbox_path, (unsigned)total);
+            for (i = 0; i < m; i++) free(add[i]);
+            return NULL;
+        }
+        *out_size = (uint32_t)total;
+    }
+    out[0] = 0xC0; out[1] = 0xFB;
+    wrbe(out + 2, (uint32_t)(hdr - 4), 2);
+    wrbe(out + 4, (uint32_t)(n + m), 2);
+    for (q = 6, i = 0; i < n + m; i++) {
+        const char *name = i < n ? nm[i] : names[i - n];
+        size_t sz = i < n ? len[i] : addn[i - n];
+        wrbe(out + q, (uint32_t)pos, 3);
+        wrbe(out + q + 3, (uint32_t)sz, 3);
+        memcpy(out + q + 6, name, strlen(name) + 1);
+        q += 6 + strlen(name) + 1;
+        memcpy(out + pos, i < n ? d + off[i] : add[i - n], sz);
+        pos = (pos + sz + 0x7F) & ~(size_t)0x7F;
+    }
+    for (i = 0; i < m; i++) free(add[i]);
+    {
+        static int told[2];
+        if (!told[board]) {
+            told[board] = 1;
+            fprintf(stderr, "[CUSTOMTEX] %s: %d model file%s added (zzm%02d..)\n", xbox_path, m, m == 1 ? "" : "s", ids[0]);
+        }
+    }
+    return out;
 }
 
 /* ---- Start --------------------------------------------------------------- */
@@ -914,6 +1155,10 @@ void customtextures_init(void)
            s_nkind[K_SKIN], s_nkind[K_BOARD], s_nkind[K_UI]);
     choices_load();
     apply();
+    if (s_nmf) {
+        xbox_file_add_hook(archive_match, archive_rewrite);
+        printf("Model mods: %d model files (%d character, %d board)\n", s_nmf, s_nmf_kind[0], s_nmf_kind[1]);
+    }
 }
 
 int customtextures_count(void) { return s_npkg; }
@@ -1116,9 +1361,9 @@ int customtextures_update(uint32_t self)
     uint32_t w;
 
     if (!s_npkg || kind < 0 || kind == K_UI) return 0;
-    if (kind == K_SKIN)                     /* the list's slot while it is open, else the focused one */
-        model_preview(self, s_list.open && s_list.self == self ? s_list.rider : screen_rider(self),
-                      s_list.open && s_list.self == self ? s_list.slot : widget_slot(kind, focused_widget(self)));
+    /* the list's slot while it is open, else the focused one */
+    model_preview(self, kind, s_list.open && s_list.self == self ? s_list.rider : screen_rider(self),
+                  s_list.open && s_list.self == self ? s_list.slot : widget_slot(kind, focused_widget(self)));
     r3menu_poll(&k);
     l3e = k.l3 && !s_prev.l3;
     ae = k.a && !s_prev.a;
