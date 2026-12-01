@@ -856,9 +856,10 @@ static void apply(void)
 #define NAMES_HEAD     0x1C1274u
 #define NAME_BOARD     0x1C181Cu /* board.mxf */
 #define LOAD_WHAT      0xDu      /* 0x106C70's third argument, its second byte */
-#define LOAD_ALL       0x1Fu     /* models, board model and picture, suit, head */
-#define LOAD_KEEP      0x20u     /* the outfit / board screen's reload: the rider is not
-                                  * set up again (0x30D00 gets !bit), keeping the models */
+#define LOAD_MODELS    0x01u
+#define LOAD_BOARD     0x02u
+#define LOAD_HEAD      0x10u     /* (0x20: the outfit / board screen's reload, the rider kept;
+                                  * it must stay: without it that screen shows no change) */
 
 uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment);   /* kernel: guest heap */
 void sub_00106C70(void);
@@ -897,7 +898,7 @@ static uint32_t mf_name(int id)
 
 /* The characters wearing a model: the record the game gave them and ours
  * (a copy, for a character model), and what they wear (item_key). */
-static struct { uint32_t ch, orig, copy; int skin, board; } s_worn[24];
+static struct { uint32_t ch, orig, copy, handle; int skin, board, pending; } s_worn[24];
 
 /* 0x106C70 (thiscall, character at [esp + 4]): a rider is about to be put
  * together from [character + 0x494]. */
@@ -950,12 +951,11 @@ void hook_charload_00106C70(void)
     }
     rec = MEM32(ch + CHAR_DESC);
 
-    /* A model put on or taken off: the rider is put together as the first
-     * time (0x106AE0's flags: all of it, set up again), not as the outfit /
-     * board screen's reload (0x106B00: the suit or the board only, the rider
-     * kept), which puts the new suit on the old model. */
-    if (item_key(skin) != s_worn[at].skin || item_key(board) != s_worn[at].board)
-        MEM8(g_esp + LOAD_WHAT) = (uint8_t)((MEM8(g_esp + LOAD_WHAT) & ~LOAD_KEEP) | LOAD_ALL);
+    /* What changed is loaded (the outfit screen asks only for the suit). */
+    if (item_key(skin) != s_worn[at].skin || item_key(board) != s_worn[at].board) {
+        MEM8(g_esp + LOAD_WHAT) |= LOAD_MODELS | LOAD_HEAD | LOAD_BOARD;
+        s_worn[at].pending = 1;
+    }
     if (item_key(skin) != s_worn[at].skin) {
         if (skin)
             fprintf(stderr, "[CUSTOMTEX] %s outfit %d wears \"%s\"%s%s%s%s (character 0x%08X, record 0x%08X: "
@@ -991,6 +991,29 @@ void hook_charload_00106C70(void)
     }
     sub_00106C70();
     for (i = n - 1; i >= 0; i--) MEM32(at_addr[i]) = was[i];
+    if (s_worn[at].pending) {
+        s_worn[at].handle = g_eax;
+        fprintf(stderr, "[CUSTOMTEX] character 0x%08X: model change loading (load %d, record 0x%08X: body %u head %u)\n",
+                ch, (int)g_eax, rec, MEM32(rec + D_BODY), MEM32(rec + D_HEAD));
+    }
+}
+
+/* 0x1073D0 (thiscall loader, the load): a load put on its rider -- the log
+ * says when a model change gets there. */
+void sub_001073D0(void);
+void hook_apply_001073D0(void);
+void hook_apply_001073D0(void)
+{
+    uint32_t h = MEM32(g_esp + 4u);
+    int i;
+    for (i = 0; i < (int)(sizeof s_worn / sizeof s_worn[0]); i++)
+        if (s_worn[i].ch && s_worn[i].pending && s_worn[i].handle == h) {
+            s_worn[i].pending = 0;
+            fprintf(stderr, "[CUSTOMTEX] character 0x%08X: model change put on (load %d, record 0x%08X: body %u head %u)\n",
+                    s_worn[i].ch, (int)h, MEM32(s_worn[i].ch + CHAR_DESC), MEM32(MEM32(s_worn[i].ch + CHAR_DESC) + D_BODY),
+                    MEM32(MEM32(s_worn[i].ch + CHAR_DESC) + D_HEAD));
+        }
+    sub_001073D0();
 }
 
 /* The outfit / board screen's rider shows the focused entry's model: when
