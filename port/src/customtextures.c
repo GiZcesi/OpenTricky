@@ -946,9 +946,16 @@ static struct { uint32_t ch, orig, copy, handle; int skin, board, pending, shown
  * character select (hook_feride_0007FA00). */
 static ULONGLONG s_dressing_at;
 static uint32_t s_dressing_screen;   /* the outfit / board screen while it is up (until its destructor) */
+/* The outfit area (the outfit / board screens and their customize screens,
+ * over the 3D scene with the riders on their platforms) has no room for a
+ * model load: one there leaves the rider without parts. It counts as up from
+ * the outfit / board screen's first update until the screen that was up
+ * before it (character select) updates again. */
+static int s_area;
+static uint32_t s_area_home, s_last_vt;
 static int dressing(void)
 {
-    return s_dressing_screen || (s_dressing_at && GetTickCount64() - s_dressing_at < 300u);
+    return s_area || s_dressing_screen || (s_dressing_at && GetTickCount64() - s_dressing_at < 300u);
 }
 
 
@@ -1409,6 +1416,26 @@ static int screen_kind(uint32_t self)
 
 int customtextures_screen(uint32_t self)
 {
+    uint32_t vt = self >= 0x1000u ? MEM32(self) : 0;
+    if (vt && vt != s_last_vt) {
+        static uint32_t seen[32];
+        static int nseen;
+        int i;
+        for (i = 0; i < nseen && seen[i] != vt; i++) ;
+        if (i == nseen && nseen < 32) {
+            seen[nseen++] = vt;
+            if (s_nmf) fprintf(stderr, "[CUSTOMTEX] screen vtable 0x%08X first seen (0x%08X)\n", vt, self);
+        }
+        if (s_area && vt == s_area_home) {
+            s_area = 0;
+            if (s_nmf) fprintf(stderr, "[CUSTOMTEX] outfit area closed (screen vtable 0x%08X again): model changes load\n", vt);
+        } else if (!s_area && screen_kind(self) >= 0 && s_last_vt) {
+            s_area = 1;
+            s_area_home = s_last_vt;
+            if (s_nmf) fprintf(stderr, "[CUSTOMTEX] outfit area up (from screen vtable 0x%08X): model changes wait for it to close\n", s_area_home);
+        }
+        s_last_vt = vt;
+    }
     if (screen_kind(self) < 0) return 0;
     s_dressing_at = GetTickCount64();
     if (s_dressing_screen != self) {
