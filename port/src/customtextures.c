@@ -950,7 +950,10 @@ static int stream_ok(uint32_t s)
     uint32_t v, f;
     if (s < 0x1000u) return 0;
     v = MEM32(s);
-    if (v < 0x001872E0u || v >= 0x001A9F80u) return 0;
+    /* 0x1A7368: the stream that loads models (character select, the game's
+     * first load). The outfit screen's own (0x1A7328) takes the request but
+     * never finishes it. */
+    if (v != 0x001A7368u) return 0;
     f = MEM32(v + 0x3Cu);
     return f >= 0x00011000u && f < 0x00166F80u;
 }
@@ -987,7 +990,7 @@ static void charload(void (*orig)(void), int sync)
         s_worn[at].skin = s_worn[at].board = -1;
         s_worn[at].shown = -1;
     }
-    live = sync || (stream_ok(MEM32(g_ecx + 8u)) && (MEM32(g_ecx + 0xCu) == 0 || stream_ok(MEM32(g_ecx + 0xCu))));
+    live = sync || stream_ok(MEM32(g_ecx + 8u));
 
     /* A character model: a copy of the record with its numbers. */
     model = skin ? (OWN_CHARACTER(skin) ? MODEL_MMM : skin->model) : -1;   /* own: in Mix Master Mike's place */
