@@ -945,7 +945,11 @@ static struct { uint32_t ch, orig, copy, handle; int skin, board, pending, shown
  * screen's rider crashes its draw (0x1033D0), so the change waits for
  * character select (hook_feride_0007FA00). */
 static ULONGLONG s_dressing_at;
-static int dressing(void) { return s_dressing_at && GetTickCount64() - s_dressing_at < 300u; }
+static uint32_t s_dressing_screen;   /* the outfit / board screen while it is up (until its destructor) */
+static int dressing(void)
+{
+    return s_dressing_screen || (s_dressing_at && GetTickCount64() - s_dressing_at < 300u);
+}
 
 
 /* 0x106C70 (thiscall, character at [esp + 4]): a rider is about to be put
@@ -1133,6 +1137,23 @@ void hook_streamdel_0012A200(void)
     g_ecx = obj;
     sub_0012A200();
 }
+
+/* 0x87B20 / 0x88CC0, the outfit / board screen's deleting destructors
+ * (through its vtable only): the screen is gone, models may load again. */
+static void screen_gone(uint32_t self)
+{
+    if (self && self == s_dressing_screen) {
+        s_dressing_screen = 0;
+        s_dressing_at = 0;
+        if (s_nmf) fprintf(stderr, "[CUSTOMTEX] outfit / board screen closed: model changes load\n");
+    }
+}
+void sub_00087B20(void);
+void sub_00088CC0(void);
+void hook_outfitdel_00087B20(void);
+void hook_outfitdel_00087B20(void) { uint32_t self = g_ecx; screen_gone(self); g_ecx = self; sub_00087B20(); }
+void hook_boarddel_00088CC0(void);
+void hook_boarddel_00088CC0(void) { uint32_t self = g_ecx; screen_gone(self); g_ecx = self; sub_00088CC0(); }
 
 void sub_0007FA00(void);
 void hook_feride_0007FA00(void);
@@ -1390,6 +1411,11 @@ int customtextures_screen(uint32_t self)
 {
     if (screen_kind(self) < 0) return 0;
     s_dressing_at = GetTickCount64();
+    if (s_dressing_screen != self) {
+        s_dressing_screen = self;
+        if (s_nmf) fprintf(stderr, "[CUSTOMTEX] %s screen up: model changes wait for character select\n",
+                           screen_kind(self) == K_SKIN ? "outfit" : "board");
+    }
     return s_npkg > 0;
 }
 
