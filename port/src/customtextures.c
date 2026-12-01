@@ -898,16 +898,29 @@ static uint32_t mf_name(int id)
 
 /* The characters wearing a model: the record the game gave them and ours
  * (a copy, for a character model), and what they wear (item_key). */
-static struct { uint32_t ch, orig, copy, handle; int skin, board, pending; } s_worn[24];
+static struct { uint32_t ch, orig, copy, handle; int skin, board, pending, shown; } s_worn[24];
 
 /* 0x106C70 (thiscall, character at [esp + 4]): a rider is about to be put
  * together from [character + 0x494]. */
+/* The loader's model stream works (a real object, its vtable in .rdata and its
+ * "load" slot in .text). On the outfit / board screens it is not there: a model
+ * asked for there never finishes, and the screen keeps polling it. */
+static int stream_ok(uint32_t s)
+{
+    uint32_t v, f;
+    if (s < 0x1000u) return 0;
+    v = MEM32(s);
+    if (v < 0x001872E0u || v >= 0x001A9F80u) return 0;
+    f = MEM32(v + 0x3Cu);
+    return f >= 0x00011000u && f < 0x00166F80u;
+}
+
 void hook_charload_00106C70(void);
 void hook_charload_00106C70(void)
 {
     uint32_t ch = MEM32(g_esp + 4u), d, src, rec, suit, b, k, at_addr[3], was[3];
     const Item *skin = NULL, *board = NULL;
-    int i, at = -1, free_at = -1, rider = -1, outfit = -1, n = 0, model;
+    int i, at = -1, free_at = -1, rider = -1, outfit = -1, n = 0, model, live;
 
     if (!s_npkg || ch < 0x1000u || (d = MEM32(ch + CHAR_DESC)) < 0x1000u) { sub_00106C70(); return; }
     for (i = 0; i < (int)(sizeof s_worn / sizeof s_worn[0]); i++) {
@@ -934,10 +947,13 @@ void hook_charload_00106C70(void)
         memset(&s_worn[at], 0, sizeof s_worn[at]);
         s_worn[at].ch = ch;
         s_worn[at].skin = s_worn[at].board = -1;
+        s_worn[at].shown = -1;
     }
+    live = stream_ok(MEM32(g_ecx + 8u)) && (MEM32(g_ecx + 0xCu) == 0 || stream_ok(MEM32(g_ecx + 0xCu)));
 
     /* A character model: a copy of the record with its numbers. */
     model = skin ? skin->model : -1;
+    if (!live) model = s_worn[at].shown;     /* no model can load here: the one on show stays */
     if (model >= 0 && (s_worn[at].copy || (s_worn[at].copy = xbox_HeapAlloc(DESC_SIZE, 16)) != 0)) {
         for (k = 0; k < DESC_SIZE; k += 4) MEM32(s_worn[at].copy + k) = MEM32(src + k);
         s_worn[at].orig = src;
@@ -952,10 +968,21 @@ void hook_charload_00106C70(void)
     rec = MEM32(ch + CHAR_DESC);
 
     /* What changed is loaded (the outfit screen asks only for the suit). */
+    if (!live) {
+        /* The outfit / board screen: the suit and pictures only. The change is
+         * kept for the next load that can take models (character select, race). */
+        if (item_key(skin) != s_worn[at].skin || item_key(board) != s_worn[at].board) {
+            static int said;
+            if (!said++) fprintf(stderr, "[CUSTOMTEX] models can't load on this screen: the model change shows at character select or in the race\n");
+        }
+        sub_00106C70();
+        return;
+    }
     if (item_key(skin) != s_worn[at].skin || item_key(board) != s_worn[at].board) {
         MEM8(g_esp + LOAD_WHAT) |= LOAD_MODELS | LOAD_HEAD | LOAD_BOARD;
         s_worn[at].pending = 1;
     }
+    if (MEM8(g_esp + LOAD_WHAT) & LOAD_MODELS) s_worn[at].shown = model;
     if (item_key(skin) != s_worn[at].skin) {
         if (skin)
             fprintf(stderr, "[CUSTOMTEX] %s outfit %d wears \"%s\"%s%s%s%s (character 0x%08X, record 0x%08X: "
