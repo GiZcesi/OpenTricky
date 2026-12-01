@@ -29,7 +29,13 @@
  *     the game's own character models on the rider -- for now the riders'
  *     and Mix Master Mike's ("mmm"; his suit and head pictures come with
  *     him). "rider": "any" with "outfit": 0 offers an item on every outfit
- *     of every rider. Chosen like any skin, and "Original" takes it off.
+ *     of every rider. Chosen like any skin, and "Original" takes it off;
+ *   - "model" can also name model files of the package: { "body": "x.mxf",
+ *     "head": "y.mxf" } on a skin, { "board": "z.mxf" } on a board (the
+ *     game's .mxf format, RefPack or not). They are added to
+ *     data\char\mdlxbx.big / brdxbx.big as the game opens them (nothing on
+ *     the disc changes) and loaded in place of the rider's own for that
+ *     outfit / board.
  * No package: nothing is hooked and nothing is looked up. */
 #ifndef CUSTOMTEXTURES_H
 #define CUSTOMTEXTURES_H
