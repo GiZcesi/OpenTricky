@@ -1014,6 +1014,8 @@ static void charload(void (*orig)(void), int sync)
          * kept for the next load that can take models (character select, race). */
         if (item_key(skin) != s_worn[at].skin || item_key(board) != s_worn[at].board) {
             static int said;
+            s_worn[at].want = 1;            /* loaded at character select (customtextures_fe_tick) */
+            s_worn[at].kicked = 0;
             if (!said++) fprintf(stderr, "[CUSTOMTEX] models can't load on this screen: the model change shows at character select or in the race\n");
         }
         orig();
