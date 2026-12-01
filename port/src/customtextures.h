@@ -65,5 +65,7 @@ int customtextures_draw(uint32_t widget);
 void hook_charload_00106C70(void);
 /* 0x1073D0, a load put on its rider (the log). */
 void hook_apply_001073D0(void);
+/* 0x107200, a race's rider put together (models from the packages). */
+void hook_raceload_00107200(void);
 
 #endif

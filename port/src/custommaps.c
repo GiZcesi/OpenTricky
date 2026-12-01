@@ -1818,6 +1818,7 @@ void (*custommaps_lookup(unsigned int xbox_va))(void)
     /* A rider put together: character models (customtextures.c). */
     if (xbox_va == 0x00106C70u) return hook_charload_00106C70;
     if (xbox_va == 0x001073D0u) return hook_apply_001073D0;
+    if (xbox_va == 0x00107200u) return hook_raceload_00107200;
     if (s_n <= 0) return 0;
     if (xbox_va == 0x00099600u) return hook_focus_00099600;
     if (xbox_va == 0x00099530u) return hook_enter_00099530;

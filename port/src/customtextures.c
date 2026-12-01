@@ -938,7 +938,7 @@ static uint32_t mf_name(int id)
 
 /* The characters wearing a model: the record the game gave them and ours
  * (a copy, for a character model), and what they wear (item_key). */
-static struct { uint32_t ch, orig, copy, handle; int skin, board, pending, shown; } s_worn[24];
+static struct { uint32_t ch, orig, copy, handle; int skin, board, pending, shown, want, loading; } s_worn[64];
 
 /* 0x106C70 (thiscall, character at [esp + 4]): a rider is about to be put
  * together from [character + 0x494]. */
@@ -955,14 +955,16 @@ static int stream_ok(uint32_t s)
     return f >= 0x00011000u && f < 0x00166F80u;
 }
 
-void hook_charload_00106C70(void);
-void hook_charload_00106C70(void)
+/* 0x106C70 (the front end's loads, put on later: 0x1073D0) and 0x107200
+ * (the race's, at once) take the same arguments: the character, 0/1, the
+ * flags (LOAD_WHAT). */
+static void charload(void (*orig)(void), int sync)
 {
     uint32_t ch = MEM32(g_esp + 4u), d, src, rec, suit, b, k, at_addr[MF_N], was[MF_N];
     const Item *skin = NULL, *board = NULL;
     int i, at = -1, free_at = -1, rider = -1, outfit = -1, n = 0, model, live;
 
-    if (!s_npkg || ch < 0x1000u || (d = MEM32(ch + CHAR_DESC)) < 0x1000u) { sub_00106C70(); return; }
+    if (!s_npkg || ch < 0x1000u || (d = MEM32(ch + CHAR_DESC)) < 0x1000u) { orig(); return; }
     for (i = 0; i < (int)(sizeof s_worn / sizeof s_worn[0]); i++) {
         if (s_worn[i].ch == ch) at = i;
         else if (!s_worn[i].ch && free_at < 0) free_at = i;
@@ -976,20 +978,16 @@ void hook_charload_00106C70(void)
     }
     b = MEM32(src + D_BOARD);
     if (b < N_RIDERS * N_BOARDS) board = slot_item(K_BOARD, (int)(b / N_BOARDS), (int)(b % N_BOARDS));
-    if (!skin && !board && at < 0) { sub_00106C70(); return; }
+    if (!skin && !board && at < 0) { orig(); return; }
     if (at < 0) {
-        if (free_at < 0) {
-            fprintf(stderr, "[CUSTOMTEX] too many riders wearing models: one keeps its own\n");
-            sub_00106C70();
-            return;
-        }
-        at = free_at;
+        static int next;                 /* full (every race's riders are new): the oldest goes */
+        at = free_at >= 0 ? free_at : next++ % (int)(sizeof s_worn / sizeof s_worn[0]);
         memset(&s_worn[at], 0, sizeof s_worn[at]);
         s_worn[at].ch = ch;
         s_worn[at].skin = s_worn[at].board = -1;
         s_worn[at].shown = -1;
     }
-    live = stream_ok(MEM32(g_ecx + 8u)) && (MEM32(g_ecx + 0xCu) == 0 || stream_ok(MEM32(g_ecx + 0xCu)));
+    live = sync || (stream_ok(MEM32(g_ecx + 8u)) && (MEM32(g_ecx + 0xCu) == 0 || stream_ok(MEM32(g_ecx + 0xCu))));
 
     /* A character model: a copy of the record with its numbers. */
     model = skin ? (OWN_CHARACTER(skin) ? MODEL_MMM : skin->model) : -1;   /* own: in Mix Master Mike's place */
@@ -1015,14 +1013,20 @@ void hook_charload_00106C70(void)
             static int said;
             if (!said++) fprintf(stderr, "[CUSTOMTEX] models can't load on this screen: the model change shows at character select or in the race\n");
         }
-        sub_00106C70();
+        orig();
         return;
     }
-    if (item_key(skin) != s_worn[at].skin || item_key(board) != s_worn[at].board) {
+    /* A change is loaded whole, and asked again until a load of it is put on:
+     * the screen's own reload that follows cancels the one before it. */
+    if (item_key(skin) != s_worn[at].skin || item_key(board) != s_worn[at].board) s_worn[at].want = 1;
+    if (s_worn[at].want) {
         MEM8(g_esp + LOAD_WHAT) |= LOAD_MODELS | LOAD_HEAD | LOAD_BOARD | LOAD_SUIT | LOAD_PICTURE;
-        s_worn[at].pending = 1;
+        s_worn[at].pending = !sync;
     }
-    if (MEM8(g_esp + LOAD_WHAT) & LOAD_MODELS) s_worn[at].shown = model;
+    if (MEM8(g_esp + LOAD_WHAT) & LOAD_MODELS) {
+        s_worn[at].loading = model;
+        if (sync) { s_worn[at].shown = model; s_worn[at].want = 0; }
+    }
     if (item_key(skin) != s_worn[at].skin) {
         if (skin)
             fprintf(stderr, "[CUSTOMTEX] %s outfit %d wears \"%s\"%s%s%s%s (character 0x%08X, record 0x%08X: "
@@ -1070,13 +1074,7 @@ void hook_charload_00106C70(void)
             n++;
         }
     }
-    {   /* (the log) the loader's model and board streams, which the load goes through */
-        uint32_t L = g_ecx, s8 = MEM32(L + 8u), sC = MEM32(L + 0xCu);
-        uint32_t v8 = s8 >= 0x1000u ? MEM32(s8) : 0, vC = sC >= 0x1000u ? MEM32(sC) : 0;
-        fprintf(stderr, "[CUSTOMTEX] character 0x%08X: load flags 0x%02X, loader 0x%08X: stream+8 0x%08X (vt 0x%08X, +3C 0x%08X) stream+C 0x%08X (vt 0x%08X)\n",
-                ch, MEM8(g_esp + LOAD_WHAT), L, s8, v8, v8 >= 0x1000u ? MEM32(v8 + 0x3Cu) : 0, sC, vC);
-    }
-    sub_00106C70();
+    orig();
     for (i = n - 1; i >= 0; i--) MEM32(at_addr[i]) = was[i];
     if (s_worn[at].pending) {
         s_worn[at].handle = g_eax;
@@ -1084,6 +1082,13 @@ void hook_charload_00106C70(void)
                 ch, (int)g_eax, rec, MEM32(rec + D_BODY), MEM32(rec + D_HEAD));
     }
 }
+
+void hook_charload_00106C70(void);
+void hook_charload_00106C70(void) { charload(sub_00106C70, 0); }
+
+void sub_00107200(void);
+void hook_raceload_00107200(void);
+void hook_raceload_00107200(void) { charload(sub_00107200, 1); }
 
 /* 0x1073D0 (thiscall loader, the load): a load put on its rider -- the log
  * says when a model change gets there. */
@@ -1096,6 +1101,8 @@ void hook_apply_001073D0(void)
     for (i = 0; i < (int)(sizeof s_worn / sizeof s_worn[0]); i++)
         if (s_worn[i].ch && s_worn[i].pending && s_worn[i].handle == h) {
             s_worn[i].pending = 0;
+            s_worn[i].want = 0;
+            s_worn[i].shown = s_worn[i].loading;
             fprintf(stderr, "[CUSTOMTEX] character 0x%08X: model change put on (load %d, record 0x%08X: body %u head %u)\n",
                     s_worn[i].ch, (int)h, MEM32(s_worn[i].ch + CHAR_DESC), MEM32(MEM32(s_worn[i].ch + CHAR_DESC) + D_BODY),
                     MEM32(MEM32(s_worn[i].ch + CHAR_DESC) + D_HEAD));
