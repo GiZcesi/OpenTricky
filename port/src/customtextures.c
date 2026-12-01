@@ -938,7 +938,7 @@ static uint32_t mf_name(int id)
 
 /* The characters wearing a model: the record the game gave them and ours
  * (a copy, for a character model), and what they wear (item_key). */
-static struct { uint32_t ch, orig, copy, handle; int skin, board, pending, shown, want, loading; } s_worn[64];
+static struct { uint32_t ch, orig, copy, handle; int skin, board, pending, shown, want, loading, kicked; } s_worn[64];
 
 /* 0x106C70 (thiscall, character at [esp + 4]): a rider is about to be put
  * together from [character + 0x494]. */
@@ -1021,7 +1021,7 @@ static void charload(void (*orig)(void), int sync)
     }
     /* A change is loaded whole, and asked again until a load of it is put on:
      * the screen's own reload that follows cancels the one before it. */
-    if (item_key(skin) != s_worn[at].skin || item_key(board) != s_worn[at].board) s_worn[at].want = 1;
+    if (item_key(skin) != s_worn[at].skin || item_key(board) != s_worn[at].board) { s_worn[at].want = 1; s_worn[at].kicked = 0; }
     if (s_worn[at].want) {
         MEM8(g_esp + LOAD_WHAT) |= LOAD_MODELS | LOAD_HEAD | LOAD_BOARD | LOAD_SUIT | LOAD_PICTURE;
         s_worn[at].pending = !sync;
@@ -1092,6 +1092,25 @@ void hook_charload_00106C70(void) { charload(sub_00106C70, 0); }
 void sub_00107200(void);
 void hook_raceload_00107200(void);
 void hook_raceload_00107200(void) { charload(sub_00107200, 1); }
+
+/* A front-end screen other than the outfit / board one, each frame: a front-end
+ * rider whose model change waits (chosen where models can't load) is reloaded
+ * once here, where they can (character select). */
+void customtextures_fe_tick(void)
+{
+    uint32_t g = MEM32(GAME_GLOBALS), fe, ch;
+    int i, s;
+    if (!s_npkg || g < 0x1000u || (fe = MEM32(g + 0x730u)) < 0x1000u) return;
+    for (s = 0; s < 12; s++) {
+        if ((ch = MEM32(fe + 0x1Cu + 4u * (uint32_t)s)) < 0x1000u) continue;
+        for (i = 0; i < (int)(sizeof s_worn / sizeof s_worn[0]); i++)
+            if (s_worn[i].ch == ch && s_worn[i].want && !s_worn[i].kicked) {
+                s_worn[i].kicked = 1;
+                MEM8(ch + 0x148u) = 1;
+                fprintf(stderr, "[CUSTOMTEX] character 0x%08X: reloaded for its model change\n", ch);
+            }
+    }
+}
 
 /* 0x1073D0 (thiscall loader, the load): a load put on its rider -- the log
  * says when a model change gets there. */
