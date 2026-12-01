@@ -399,6 +399,7 @@ static int add_item(const Item *it)
 typedef struct {
     WCHAR path[MAX_PATH];
     int board;                   /* in brdxbx.big, else mdlxbx.big */
+    int served;                  /* added to its archive (only then is its name used) */
     uint32_t gname;              /* the guest "|data/char/zzm<NN>.mxf", 0 not made yet */
 } ModelFile;
 
@@ -855,9 +856,9 @@ static void apply(void)
 #define NAMES_HEAD     0x1C1274u
 #define NAME_BOARD     0x1C181Cu /* board.mxf */
 #define LOAD_WHAT      0xDu      /* 0x106C70's third argument, its second byte */
-#define LOAD_MODELS    0x01u
-#define LOAD_BOARD     0x02u
-#define LOAD_HEAD      0x10u
+#define LOAD_ALL       0x1Fu     /* models, board model and picture, suit, head */
+#define LOAD_KEEP      0x20u     /* the outfit / board screen's reload: the rider is not
+                                  * set up again (0x30D00 gets !bit), keeping the models */
 
 uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment);   /* kernel: guest heap */
 void sub_00106C70(void);
@@ -878,12 +879,14 @@ static const Item *slot_item(int kind, int rider, int slot)
 
 static int item_key(const Item *it) { return it ? (int)(it - s_item) : -1; }
 
-/* The guest name of a model file's member, made on first use. */
+/* The guest name of a model file's member, made on first use; 0 when the
+ * file is not in its archive (the rider keeps the game's own model). */
 static uint32_t mf_name(int id)
 {
     ModelFile *m = &s_mf[id];
     char text[32];
     int k;
+    if (!m->served) return 0;
     if (!m->gname && (m->gname = xbox_HeapAlloc(32, 16)) != 0) {
         _snprintf(text, sizeof text, "|data/char/zzm%02d.mxf", id);
         text[sizeof text - 1] = 0;
@@ -947,9 +950,13 @@ void hook_charload_00106C70(void)
     }
     rec = MEM32(ch + CHAR_DESC);
 
-    /* What changed is loaded (the outfit screen asks only for the suit). */
+    /* A model put on or taken off: the rider is put together as the first
+     * time (0x106AE0's flags: all of it, set up again), not as the outfit /
+     * board screen's reload (0x106B00: the suit or the board only, the rider
+     * kept), which puts the new suit on the old model. */
+    if (item_key(skin) != s_worn[at].skin || item_key(board) != s_worn[at].board)
+        MEM8(g_esp + LOAD_WHAT) = (uint8_t)((MEM8(g_esp + LOAD_WHAT) & ~LOAD_KEEP) | LOAD_ALL);
     if (item_key(skin) != s_worn[at].skin) {
-        MEM8(g_esp + LOAD_WHAT) |= LOAD_MODELS | LOAD_HEAD;
         if (skin)
             fprintf(stderr, "[CUSTOMTEX] %s outfit %d wears \"%s\"%s%s%s%s (character 0x%08X, record 0x%08X: "
                             "board %u suit %u body %u head %u/%u)\n", k_riders[rider], outfit + 1, s_pkg[skin->pkg].title,
@@ -960,7 +967,6 @@ void hook_charload_00106C70(void)
             fprintf(stderr, "[CUSTOMTEX] character 0x%08X: the rider's own model again\n", ch);
     }
     if (item_key(board) != s_worn[at].board) {
-        MEM8(g_esp + LOAD_WHAT) |= LOAD_BOARD;
         if (board)
             fprintf(stderr, "[CUSTOMTEX] %s board %u: the model of \"%s\" (character 0x%08X)\n",
                     k_riders[b / N_BOARDS], b % N_BOARDS + 1, s_pkg[board->pkg].title, ch);
@@ -1082,6 +1088,7 @@ static void *archive_rewrite(const char *xbox_path, const void *data, uint32_t s
             addn[m] = w;
         }
         _snprintf(names[m], sizeof names[m], "data/char/zzm%02d.mxf", i);
+        s_mf[i].served = 1;
         ids[m++] = i;
     }
     if (!m) return NULL;
