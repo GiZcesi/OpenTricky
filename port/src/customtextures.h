@@ -67,7 +67,7 @@ void hook_charload_00106C70(void);
 void hook_apply_001073D0(void);
 /* 0x107200, a race's rider put together (models from the packages). */
 void hook_raceload_00107200(void);
-/* Front-end screens' update: waiting model changes reloaded where models load. */
-void customtextures_fe_tick(void);
+/* 0x7FA00, a front-end rider's update: a waiting model change reloaded where models load. */
+void hook_feride_0007FA00(void);
 
 #endif

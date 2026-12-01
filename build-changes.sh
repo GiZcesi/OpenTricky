@@ -5,7 +5,8 @@
 # only the changed files are compiled.
 set -euo pipefail
 cd "$(dirname "$0")"
-H="$(grep -h 'xbox_va == 0x.*return hook_' port/src/*.c | sha1sum | cut -c1-40)"
+# (hooks marked "indirect only" are reached through vtables: no translation needed)
+H="$(grep -h 'xbox_va == 0x.*return hook_' port/src/*.c | grep -v 'indirect only' | sha1sum | cut -c1-40)"
 if [ "$(cat port/build/.hooks 2>/dev/null || true)" != "$H" ]; then
     echo "== the game hooks changed: translating the game again (about 3 minutes)"
     PYTHON=python bash port/tools/fork_regen.sh
