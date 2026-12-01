@@ -1014,7 +1014,7 @@ static void charload(void (*orig)(void), int sync)
          * kept for the next load that can take models (character select, race). */
         if (item_key(skin) != s_worn[at].skin || item_key(board) != s_worn[at].board) {
             static int said;
-            s_worn[at].want = 1;            /* loaded at character select (customtextures_fe_tick) */
+            s_worn[at].want = 1;            /* loaded at character select (hook_feride_0007FA00) */
             s_worn[at].kicked = 0;
             if (!said++) fprintf(stderr, "[CUSTOMTEX] models can't load on this screen: the model change shows at character select or in the race\n");
         }
@@ -1095,30 +1095,31 @@ void sub_00107200(void);
 void hook_raceload_00107200(void);
 void hook_raceload_00107200(void) { charload(sub_00107200, 1); }
 
-/* Each game tick: a front-end rider whose model change waits (chosen on the
- * outfit screen, where models can't load) is reloaded once the front end's
- * loader can take models again (character select). */
+/* 0x7FA00, a front-end rider's update (thiscall, each frame; reached only
+ * through its vtable): a model change chosen on the outfit screen, where models
+ * can't load, is loaded once the front end's loader takes models again
+ * (character select) -- +0x148 set, the update reloads the rider at once. */
 static int guest_ok(uint32_t a) { return (a >= 0x1000u && a < 0x08C00000u) || (a >= 0x80001000u && a < 0x88C00000u); }
 
-void customtextures_fe_tick(void)
+void sub_0007FA00(void);
+void hook_feride_0007FA00(void);
+void hook_feride_0007FA00(void)
 {
-    uint32_t g, fe, ch, L;
-    int i, s, any = 0;
-    if (!s_npkg) return;
-    for (i = 0; i < (int)(sizeof s_worn / sizeof s_worn[0]) && !any; i++) any = s_worn[i].want && !s_worn[i].kicked;
-    if (!any) return;
-    g = MEM32(GAME_GLOBALS);
-    if (!guest_ok(g) || !guest_ok(fe = MEM32(g + 0x730u)) || !guest_ok(L = MEM32(fe + 0x14u))) return;
-    if (!guest_ok(MEM32(L + 8u)) || !stream_ok(MEM32(L + 8u))) return;   /* not where models load */
-    for (s = 0; s < 12; s++) {
-        if (!guest_ok(ch = MEM32(fe + 0x1Cu + 4u * (uint32_t)s))) continue;
-        for (i = 0; i < (int)(sizeof s_worn / sizeof s_worn[0]); i++)
-            if (s_worn[i].ch == ch && s_worn[i].want && !s_worn[i].kicked) {
-                s_worn[i].kicked = 1;
-                MEM8(ch + 0x148u) = 1;
-                fprintf(stderr, "[CUSTOMTEX] character 0x%08X: reloaded for its model change\n", ch);
-            }
+    uint32_t ch = g_ecx, g, fe, L;
+    int i;
+    for (i = 0; s_npkg && i < (int)(sizeof s_worn / sizeof s_worn[0]); i++) {
+        if (s_worn[i].ch != ch || !s_worn[i].want || s_worn[i].kicked) continue;
+        g = MEM32(GAME_GLOBALS);
+        if (guest_ok(g) && guest_ok(fe = MEM32(g + 0x730u)) && guest_ok(L = MEM32(fe + 0x14u)) &&
+            guest_ok(MEM32(L + 8u)) && stream_ok(MEM32(L + 8u))) {
+            s_worn[i].kicked = 1;
+            MEM8(ch + 0x148u) = 1;
+            fprintf(stderr, "[CUSTOMTEX] character 0x%08X: reloaded for its model change\n", ch);
+        }
+        break;
     }
+    g_ecx = ch;
+    sub_0007FA00();
 }
 
 /* 0x1073D0 (thiscall loader, the load): a load put on its rider -- the log
