@@ -953,9 +953,14 @@ static uint32_t s_dressing_screen;   /* the outfit / board screen while it is up
  * before it (character select) updates again. */
 static int s_area;
 static uint32_t s_area_home, s_last_vt;
+/* Set when the menus' first loads are done (the game deletes its model
+ * stream then). A model loaded in the menus after that comes out with no
+ * parts (an invisible rider), wherever it is loaded, so after it a model
+ * change waits for the race. */
+static int s_menus_settled;
 static int dressing(void)
 {
-    return s_area || s_dressing_screen || (s_dressing_at && GetTickCount64() - s_dressing_at < 300u);
+    return s_menus_settled || s_area || s_dressing_screen || (s_dressing_at && GetTickCount64() - s_dressing_at < 300u);
 }
 
 
@@ -1035,7 +1040,7 @@ static void charload(void (*orig)(void), int sync)
             static int said;
             s_worn[at].want = 1;            /* loaded at character select (hook_feride_0007FA00) */
             s_worn[at].kicked = 0;
-            if (!said++) fprintf(stderr, "[CUSTOMTEX] models can't load on this screen: the model change shows at character select or in the race\n");
+            if (!said++) fprintf(stderr, "[CUSTOMTEX] models can't load in the menus now: the model change shows in the race\n");
         }
         orig();
         return;
@@ -1112,7 +1117,7 @@ void hook_charload_00106C70(void) { charload(sub_00106C70, 0); }
 
 void sub_00107200(void);
 void hook_raceload_00107200(void);
-void hook_raceload_00107200(void) { charload(sub_00107200, 1); }
+void hook_raceload_00107200(void) { s_menus_settled = 0; s_area = 0; charload(sub_00107200, 1); }   /* the menus load afresh after the race */
 
 /* 0x7FA00, a front-end rider's update (thiscall, each frame; reached only
  * through its vtable): a model change chosen on the outfit screen, where models
@@ -1135,7 +1140,8 @@ void hook_streamdel_0012A200(void)
         if (guest_ok(g) && guest_ok(fe = MEM32(g + 0x730u)) && guest_ok(L = MEM32(fe + 0x14u)) &&
             (obj == MEM32(L + 8u) || obj == MEM32(L + 0xCu))) {
             static int said;
-            if (!said++) fprintf(stderr, "[CUSTOMTEX] the menus' model stream 0x%08X kept (models load on every menu screen)\n", obj);
+            if (!said++) fprintf(stderr, "[CUSTOMTEX] the menus' model stream 0x%08X kept; from here model changes show in the race\n", obj);
+            s_menus_settled = 1;
             g_eax = obj;
             g_esp += 8;                      /* ret 4 */
             return;
