@@ -19,6 +19,24 @@
  *   - board screen: 12 entries, index i = board i + 1 (<rider><i+1>_bord.xsh;
  *     names at 0x1B5690, [rider * 12 + i] * 20; the 12th is the UBERBOARD,
  *     the same picture for every rider).
+ *
+ * Character models (a skin item's "model"): a rider is put together by
+ * 0x106C70 (thiscall loader [[FE] + 0x14] or the race's, args character,
+ * flags, ...; the front end's preview and the race both), from the record
+ * at [character + 0x494] (0x98 bytes; the race's at 0x1DE900 + i * 0x98,
+ * the count at 0x1DE8FC; set by 0x30D30). Of the record:
+ *   +0x60 board picture      0x1C15D0 + i * 4     rider * 12 + board
+ *   +0x64 suit / boots       0x1C12A8 + i * 8     rider * 7 + outfit
+ *   +0x68 body model         0x1C1240 + i * 4     <rider>_body.mxf
+ *   +0x6C head / helmet      0x1C1560 + i * 8     <rider>_head.xsh
+ *   +0x70 head model         0x1C1274 + i * 4     <rider>_head.mxf, and its
+ *                            mesh names 0x1C0E00 (0x106E20)
+ * where the models 0..11 are the riders and 12 Mix Master Mike (zz_mmm_*,
+ * suit 84 = mmm1_suit, head 12 = mmm_head). The board model is always
+ * [0x1C181C] (board.mxf). The rider's own record is never changed: a rider
+ * wearing a model gets a copy with the model's numbers, put at +0x494 (the
+ * front end sets +0x494 again before every load). The outfit screen's
+ * character reloads when +0x148 is set (0x7FA00, as 0x7EB30 does).
  */
 #define COBJMACROS
 #include <windows.h>
@@ -47,6 +65,13 @@ static const char *const k_riders[N_RIDERS] = {
 };
 
 enum { K_SKIN, K_BOARD, K_UI };
+
+#define RIDER_ANY      (-2)      /* "rider": "any": every rider */
+#define N_MODELS       13        /* the riders, then Mix Master Mike */
+#define MODEL_MMM      12
+static const char *const k_models[N_MODELS] = {
+    "eddie", "kaori", "luther", "mac", "moby", "zoe", "jp", "elise", "psymon", "seeiah", "brodi", "marisol", "mmm"
+};
 static const char *const k_kind_type[3] = { "skin", "board", "ui" };
 
 /* ---- JSON (just enough for texture.json and the choices) ---------------- */
@@ -253,9 +278,10 @@ typedef struct {
 typedef struct {
     int pkg;
     int kind;                    /* K_SKIN, K_BOARD, K_UI */
-    int rider;                   /* 0..11, -1: another (anette, mmm, ...) */
+    int rider;                   /* 0..11, RIDER_ANY, -1: another (anette, mmm, ...) */
     int slot;                    /* skin: outfit 1..7, 0 every outfit; board: 1..12 */
     char name[64];               /* the name the game shows for it, "" the package's title */
+    int model;                   /* skin: the game's character model to wear (k_models), -1 none */
     int nfile;
     PkgFile *files;
     int active, broken;
@@ -275,6 +301,7 @@ static int s_nitem, s_nkind[3];
 static int rider_index(const char *name)
 {
     int i;
+    if (!_stricmp(name, "any")) return RIDER_ANY;
     for (i = 0; i < N_RIDERS; i++)
         if (!_stricmp(name, k_riders[i])) return i;
     return -1;
@@ -346,6 +373,27 @@ static int add_item(const Item *it)
     return 1;
 }
 
+/* An item's "model": "mmm", or { "character": "mmm" } -- one of the game's
+ * own character models (k_models), worn in place of the rider's. -1 none. */
+static int read_model(const Json *o, const char *pkg, int kind)
+{
+    const Json *m = json_get(o, "model");
+    char name[32];
+    int i;
+    if (!m) return -1;
+    if (m->type == 3) json_text(o, "model", name, sizeof name);
+    else if (m->type == 5) json_text(m, "character", name, sizeof name);
+    else name[0] = 0;
+    if (kind != K_SKIN) {
+        fprintf(stderr, "[CUSTOMTEX] %s: a model on a %s item is not used yet\n", pkg, k_kind_type[kind]);
+        return -1;
+    }
+    for (i = 0; i < N_MODELS; i++)
+        if (!_stricmp(name, k_models[i])) return i;
+    fprintf(stderr, "[CUSTOMTEX] %s: model \"%s\" is not one of the game's characters\n", pkg, name);
+    return -1;
+}
+
 /* A package folder. Format 2: its "items", each an outfit, a board or UI
  * pictures with its own "type", "rider", "outfit" / "board", "name" and
  * "files". Format 1: one item, "type", "rider", "outfit" and "files" at the
@@ -397,9 +445,10 @@ static void load_package(int dir_kind, const char *dir_name, const WCHAR *dir, c
             it.rider = rider_index(rider);
             it.slot = json_int(o, it.kind == K_BOARD ? "board" : "outfit", json_int(o, "outfit", 0));
             json_text(o, "name", it.name, sizeof it.name);
+            it.model = read_model(o, p.folder, it.kind);
             read_files(json_get(o, "files"), dir, folder, &it);
             it.pkg = s_npkg;
-            if (it.nfile && add_item(&it)) p.nitem++;
+            if ((it.nfile || it.model >= 0) && add_item(&it)) p.nitem++;
         }
     } else {
         memset(&it, 0, sizeof it);
@@ -413,13 +462,14 @@ static void load_package(int dir_kind, const char *dir_name, const WCHAR *dir, c
         }
         it.rider = rider_index(rider);
         it.slot = json_int(&root, "outfit", 0);
+        it.model = read_model(&root, p.folder, it.kind);
         read_files(json_get(&root, "files"), dir, folder, &it);
         it.pkg = s_npkg;
-        if (it.nfile && add_item(&it)) p.nitem++;
+        if ((it.nfile || it.model >= 0) && add_item(&it)) p.nitem++;
     }
     json_free(&root);
     if (!p.nitem) {
-        fprintf(stderr, "[CUSTOMTEX] %s: no picture to replace in texture.json\n", p.folder);
+        fprintf(stderr, "[CUSTOMTEX] %s: no picture or model to replace in texture.json\n", p.folder);
         return;
     }
     if (!(grown = (Pkg *)realloc(s_pkg, (size_t)(s_npkg + 1) * sizeof *grown))) {
@@ -436,9 +486,11 @@ static void load_package(int dir_kind, const char *dir_name, const WCHAR *dir, c
         if (q->kind == K_UI)
             fprintf(stderr, "[CUSTOMTEX]   ui pictures (%d files): always used\n", q->nfile);
         else
-            fprintf(stderr, "[CUSTOMTEX]   %s %s %d%s%s%s (%d files)%s\n", q->rider >= 0 ? k_riders[q->rider] : "?",
+            fprintf(stderr, "[CUSTOMTEX]   %s %s %d%s%s%s (%d files%s%s)%s\n",
+                    q->rider >= 0 ? k_riders[q->rider] : q->rider == RIDER_ANY ? "every rider's" : "?",
                     q->kind == K_SKIN ? "outfit" : "board", q->slot, q->name[0] ? " \"" : "", q->name,
-                    q->name[0] ? "\"" : "", q->nfile, q->rider < 0 ? ": no such rider, never offered" : "");
+                    q->name[0] ? "\"" : "", q->nfile, q->model >= 0 ? ", model " : "",
+                    q->model >= 0 ? k_models[q->model] : "", q->rider == -1 ? ": no such rider, never offered" : "");
     }
 }
 
@@ -569,7 +621,7 @@ static int s_override_pkg = -1;
  * outfit 0 (heads, helmets) serve every outfit. */
 static int item_fits(const Item *it, int kind, int rider, int slot)
 {
-    if (it->kind != kind || it->rider != rider) return 0;
+    if (it->kind != kind || (it->rider != rider && it->rider != RIDER_ANY)) return 0;
     return it->slot == slot + 1 || (kind == K_SKIN && it->slot == 0);
 }
 
@@ -587,7 +639,8 @@ static const char *pkg_name(int pkg, int kind, int rider, int slot)
 {
     int i;
     for (i = s_pkg[pkg].first; i < s_pkg[pkg].first + s_pkg[pkg].nitem; i++)
-        if (s_item[i].kind == kind && s_item[i].rider == rider && s_item[i].slot == slot + 1 && s_item[i].name[0])
+        if (s_item[i].kind == kind && (s_item[i].rider == rider || s_item[i].rider == RIDER_ANY) &&
+            (s_item[i].slot == slot + 1 || (kind == K_SKIN && s_item[i].slot == 0)) && s_item[i].name[0])
             return s_item[i].name;
     return s_pkg[pkg].title;
 }
@@ -686,7 +739,7 @@ static void want_slot(char *want, int pkg, int kind, int rider, int slot)
     int i;
     if (pkg < 0) return;
     for (i = s_pkg[pkg].first; i < s_pkg[pkg].first + s_pkg[pkg].nitem; i++)
-        if (item_fits(&s_item[i], kind, rider, slot)) want[i] = 1;
+        if (s_item[i].nfile && item_fits(&s_item[i], kind, rider, slot)) want[i] = 1;   /* pictures only */
 }
 
 static void apply(void)
@@ -713,6 +766,107 @@ static void apply(void)
     }
     free(want);
     if (changed) modtex_commit();
+}
+
+/* ---- Character models ---------------------------------------------------------- */
+
+#define CHAR_DESC      0x494u    /* character: its record */
+#define DESC_SIZE      0x98u
+#define D_SUIT         0x64u
+#define D_BODY         0x68u
+#define D_HEADTEX      0x6Cu
+#define D_HEAD         0x70u
+#define MMM_SUIT       84u       /* mmm1_suit / mmm1_boot */
+
+uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment);   /* kernel: guest heap */
+void sub_00106C70(void);
+
+/* The model a rider's outfit (from 0) wears: the chosen package's (or the
+ * one being tried in the list), -1 the rider's own. */
+static int slot_model(int rider, int slot)
+{
+    int pkg = s_override == &s_skin[rider][slot] ? s_override_pkg : s_skin[rider][slot], i;
+    if (pkg < 0) return -1;
+    for (i = s_pkg[pkg].first; i < s_pkg[pkg].first + s_pkg[pkg].nitem; i++)
+        if (s_item[i].model >= 0 && item_fits(&s_item[i], K_SKIN, rider, slot)) return s_item[i].model;
+    return -1;
+}
+
+/* The characters wearing a model: the record the game gave them, and ours. */
+static struct { uint32_t ch, orig, copy; int model; } s_worn[24];
+
+/* 0x106C70 (thiscall, character at [esp + 4]): a rider is about to be put
+ * together from [character + 0x494]. */
+void hook_charload_00106C70(void);
+void hook_charload_00106C70(void)
+{
+    uint32_t ch = MEM32(g_esp + 4u), d, src, suit, k;
+    int i, at = -1, free_at = -1, model = -1, rider = -1, outfit = -1;
+
+    if (!s_npkg || ch < 0x1000u || (d = MEM32(ch + CHAR_DESC)) < 0x1000u) { sub_00106C70(); return; }
+    for (i = 0; i < (int)(sizeof s_worn / sizeof s_worn[0]); i++) {
+        if (s_worn[i].ch == ch) at = i;
+        else if (!s_worn[i].ch && free_at < 0) free_at = i;
+    }
+    src = at >= 0 && d == s_worn[at].copy ? s_worn[at].orig : d;   /* loaded again with ours still on */
+    suit = MEM32(src + D_SUIT);
+    if (suit < N_RIDERS * N_OUTFITS && MEM32(src + D_BODY) < N_RIDERS) {   /* not the cheat's Mix Master Mike */
+        rider = (int)(suit / N_OUTFITS);
+        outfit = (int)(suit % N_OUTFITS);
+        model = slot_model(rider, outfit);
+    }
+    if (model < 0) {
+        if (at >= 0) {
+            if (d == s_worn[at].copy) MEM32(ch + CHAR_DESC) = src;      /* back to the game's own */
+            if (s_worn[at].model >= 0)
+                fprintf(stderr, "[CUSTOMTEX] %s outfit %d: the rider's own model again\n", k_riders[rider < 0 ? 0 : rider], outfit + 1);
+            s_worn[at].model = -1;
+        }
+        sub_00106C70();
+        return;
+    }
+    if (at < 0) {
+        if (free_at < 0) {
+            fprintf(stderr, "[CUSTOMTEX] too many riders wearing models: %s keeps the own\n", k_riders[rider]);
+            sub_00106C70();
+            return;
+        }
+        at = free_at;
+        s_worn[at].ch = ch;
+        s_worn[at].model = -1;
+    }
+    if (!s_worn[at].copy && !(s_worn[at].copy = xbox_HeapAlloc(DESC_SIZE, 16))) { sub_00106C70(); return; }
+    for (k = 0; k < DESC_SIZE; k += 4) MEM32(s_worn[at].copy + k) = MEM32(src + k);
+    s_worn[at].orig = src;
+    MEM32(s_worn[at].copy + D_BODY) = (uint32_t)model;
+    MEM32(s_worn[at].copy + D_HEAD) = (uint32_t)model;
+    MEM32(s_worn[at].copy + D_HEADTEX) = (uint32_t)model;
+    MEM32(s_worn[at].copy + D_SUIT) = model == MODEL_MMM ? MMM_SUIT : (uint32_t)(model * N_OUTFITS + outfit);
+    MEM32(ch + CHAR_DESC) = s_worn[at].copy;
+    if (s_worn[at].model != model)
+        fprintf(stderr, "[CUSTOMTEX] %s outfit %d wears the %s model (character 0x%08X, record 0x%08X: "
+                        "board %u suit %u body %u head %u/%u)\n", k_riders[rider], outfit + 1, k_models[model], ch, src,
+                MEM32(src + 0x60u), suit, MEM32(src + D_BODY), MEM32(src + D_HEADTEX), MEM32(src + D_HEAD));
+    s_worn[at].model = model;
+    sub_00106C70();
+}
+
+/* The outfit screen's rider (the front end's character for the player). */
+static uint32_t screen_char(uint32_t self);
+
+/* The outfit screen shows the model of the focused outfit's choice: when it
+ * changes (a choice made, or one tried in the list), the rider is put
+ * together again. */
+static void model_preview(uint32_t self, int rider, int slot)
+{
+    static struct { uint32_t ch; int model; } seen[4];
+    int player = (int)(int8_t)MEM8(self + 0x27u), model;
+    uint32_t ch = screen_char(self);
+    if (player < 0 || player > 3 || rider < 0 || slot < 0 || ch < 0x1000u) return;
+    model = slot_model(rider, slot);
+    if (seen[player].ch == ch && seen[player].model != model) MEM8(ch + 0x148u) = 1;
+    seen[player].ch = ch;
+    seen[player].model = model;
 }
 
 /* ---- Start --------------------------------------------------------------- */
@@ -763,6 +917,17 @@ static int screen_kind(uint32_t self)
 
 int customtextures_screen(uint32_t self) { return s_npkg > 0 && screen_kind(self) >= 0; }
 
+static uint32_t screen_char(uint32_t self)
+{
+    uint32_t g = MEM32(GAME_GLOBALS), fe;
+    int player, slot;
+    if (g < 0x1000u || (fe = MEM32(g + 0x730u)) < 0x1000u) return 0;
+    player = (int)(int8_t)MEM8(self + 0x27u);
+    if (player < 0 || player > 3) return 0;
+    slot = (int)(int8_t)MEM8(fe + 0x75u + 2u * (uint32_t)player) % 12;
+    return slot < 0 ? 0 : MEM32(fe + 0x1Cu + 4u * (uint32_t)slot);
+}
+
 static int screen_rider(uint32_t self)
 {
     uint32_t g = MEM32(GAME_GLOBALS), fe, ch, r;
@@ -797,7 +962,7 @@ static int any_for_rider(int kind, int rider)
 {
     int i;
     for (i = 0; i < s_nitem; i++)
-        if (s_item[i].kind == kind && s_item[i].rider == rider) return 1;
+        if (s_item[i].kind == kind && (s_item[i].rider == rider || s_item[i].rider == RIDER_ANY)) return 1;
     return 0;
 }
 
@@ -938,6 +1103,9 @@ int customtextures_update(uint32_t self)
     uint32_t w;
 
     if (!s_npkg || kind < 0 || kind == K_UI) return 0;
+    if (kind == K_SKIN)                     /* the list's slot while it is open, else the focused one */
+        model_preview(self, s_list.open && s_list.self == self ? s_list.rider : screen_rider(self),
+                      s_list.open && s_list.self == self ? s_list.slot : widget_slot(kind, focused_widget(self)));
     r3menu_poll(&k);
     l3e = k.l3 && !s_prev.l3;
     ae = k.a && !s_prev.a;
