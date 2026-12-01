@@ -71,5 +71,8 @@ void hook_raceload_00107200(void);
 void hook_feride_0007FA00(void);
 /* 0x12A200, a model stream deleted: the menus' kept. */
 void hook_streamdel_0012A200(void);
+/* 0x87B20 / 0x88CC0, the outfit / board screens deleted: model changes load again. */
+void hook_outfitdel_00087B20(void);
+void hook_boarddel_00088CC0(void);
 
 #endif
