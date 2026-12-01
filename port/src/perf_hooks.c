@@ -37,7 +37,8 @@ static int s_nticks;
         perf_zone_leave(z, prev, perf_now() - t0);          \
     } while (0)
 
-static void hook_tick(void)  { ZONE(PZ_TICK, 0x000AD4A0u, sub_000AD4A0); s_nticks++; }
+void customtextures_fe_tick(void);
+static void hook_tick(void)  { ZONE(PZ_TICK, 0x000AD4A0u, sub_000AD4A0); s_nticks++; customtextures_fe_tick(); }
 static void hook_wait(void)  { ZONE(PZ_FWAIT, 0x000B2750u, sub_000B2750); }
 static void hook_render(void)
 {
