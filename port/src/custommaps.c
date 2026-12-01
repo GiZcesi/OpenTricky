@@ -1431,6 +1431,7 @@ void hook_update_00085D50(void)
         sub_00085D50();
         return;
     }
+    customtextures_fe_tick();
     if (s_n <= 0 || MEM32(self) != VENUE_VTABLE) { sub_00085D50(); return; }
     poll(&k);
     l3e = k.l3 && !s_prev.l3;
