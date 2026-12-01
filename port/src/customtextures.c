@@ -289,7 +289,7 @@ typedef struct {
     int slot;                    /* skin: outfit 1..7, 0 every outfit; board: 1..12 */
     char name[64];               /* the name the game shows for it, "" the package's title */
     int model;                   /* skin: the game's character model to wear (k_models), -1 none */
-    int mf[3];                   /* model files of the package (s_mf): body, head, board; -1 none */
+    int mf[8];                   /* files of the package (s_mf, MF_*): models and their pictures; -1 none */
     int nfile;
     PkgFile *files;
     int active, broken;
@@ -391,26 +391,45 @@ static int add_item(const Item *it)
  * that is not is stored in RefPack's literal blocks; data at 128-byte steps).
  * The rider's body / head / board name is pointed at the member while the
  * rider is put together (hook_charload_00106C70). */
-#define MF_BODY        0
+#define MF_BODY        0         /* skins: models (mdlxbx.big) */
 #define MF_HEAD        1
-#define MF_BOARD       2
+#define MF_BOARD       2         /* boards: the model (brdxbx.big) */
+#define MF_SUIT        3         /* skins: pictures (texxbx.big) */
+#define MF_BOOT        4
+#define MF_FACE        5
+#define MF_HELMET      6
+#define MF_PICTURE     7         /* boards: the picture (texxbx.big) */
+#define MF_N           8
 #define MF_MAX         100
+#define ARC_MDL        0
+#define ARC_BRD        1
+#define ARC_TEX        2
+
+static const char *const k_mf_key[MF_N] = { "body", "head", "board", "suit", "boot", "face", "helmet", "picture" };
+static const int k_mf_arc[MF_N] = { ARC_MDL, ARC_MDL, ARC_BRD, ARC_TEX, ARC_TEX, ARC_TEX, ARC_TEX, ARC_TEX };
+static const int k_mf_board[MF_N] = { 0, 0, 1, 0, 0, 0, 0, 1 };   /* a board item's, else a skin's */
 
 typedef struct {
     WCHAR path[MAX_PATH];
-    int board;                   /* in brdxbx.big, else mdlxbx.big */
+    int board;                   /* its archive: ARC_MDL, ARC_BRD or ARC_TEX */
     int served;                  /* added to its archive (only then is its name used) */
-    uint32_t gname;              /* the guest "|data/char/zzm<NN>.mxf", 0 not made yet */
+    uint32_t gname;              /* the guest "|data/char/zzm<NN>.mxf" / "zzt<NN>.xsh", 0 not made yet */
 } ModelFile;
 
 static ModelFile s_mf[MF_MAX];
-static int s_nmf, s_nmf_kind[2];
+static int s_nmf, s_nmf_kind[3];
 
 static int add_model_file(const WCHAR *dir, const WCHAR *folder, const char *name, int board, const char *pkg)
 {
     ModelFile *m;
-    WCHAR wname[MAX_PATH];
+    WCHAR wname[MAX_PATH], path[MAX_PATH];
+    int i;
     if (!name[0] || strchr(name, '\\') || strchr(name, '/') || strstr(name, "..")) return -1;
+    MultiByteToWideChar(CP_UTF8, 0, name, -1, wname, MAX_PATH);
+    _snwprintf(path, MAX_PATH, L"%ls\\%ls\\%ls", dir, folder, wname);
+    path[MAX_PATH - 1] = 0;
+    for (i = 0; i < s_nmf; i++)                      /* the same file for several items: once */
+        if (s_mf[i].board == board && !_wcsicmp(s_mf[i].path, path)) return i;
     if (s_nmf >= MF_MAX) {
         fprintf(stderr, "[CUSTOMTEX] %s: more than %d model files in all, %s not used\n", pkg, MF_MAX, name);
         return -1;
@@ -432,15 +451,19 @@ static int add_model_file(const WCHAR *dir, const WCHAR *folder, const char *nam
 /* An item's "model": "mmm", or an object with
  *   "character": "mmm"            one of the game's own character models
  *                                 (k_models), worn in place of the rider's;
- *   "body": "body.mxf", "head": "head.mxf"   (skins) model files of the package;
- *   "board": "board.mxf"          (boards) the board's model file. */
+ *   skins: "body", "head"         .mxf model files of the package, and
+ *          "suit", "boot", "face", "helmet"   .xsh pictures: with any of the
+ *                                 pictures the outfit is a whole character of
+ *                                 its own, worn in Mix Master Mike's place
+ *                                 (his model / pictures where a file is not given);
+ *   boards: "board"               the board's .mxf model, "picture" its .xsh. */
 static void read_model(const Json *o, const char *pkg, Item *it, const WCHAR *dir, const WCHAR *folder)
 {
-    static const char *const keys[3] = { "body", "head", "board" };
     const Json *m = json_get(o, "model");
     char name[MAX_PATH];
     int i, k;
-    it->model = it->mf[MF_BODY] = it->mf[MF_HEAD] = it->mf[MF_BOARD] = -1;
+    it->model = -1;
+    for (k = 0; k < MF_N; k++) it->mf[k] = -1;
     if (!m) return;
     if (m->type == 3) json_text(o, "model", name, sizeof name);
     else if (m->type == 5) json_text(m, "character", name, sizeof name);
@@ -453,18 +476,29 @@ static void read_model(const Json *o, const char *pkg, Item *it, const WCHAR *di
         else fprintf(stderr, "[CUSTOMTEX] %s: model \"%s\" is not one of the game's characters\n", pkg, name);
     }
     if (m->type != 5) return;
-    for (k = MF_BODY; k <= MF_BOARD; k++) {
-        json_text(m, keys[k], name, sizeof name);
+    for (k = 0; k < MF_N; k++) {
+        json_text(m, k_mf_key[k], name, sizeof name);
         if (!name[0]) continue;
-        if ((k == MF_BOARD) != (it->kind == K_BOARD)) {
-            fprintf(stderr, "[CUSTOMTEX] %s: a %s model on a %s item is not used\n", pkg, keys[k], k_kind_type[it->kind]);
+        if (k_mf_board[k] != (it->kind == K_BOARD)) {
+            fprintf(stderr, "[CUSTOMTEX] %s: \"%s\" on a %s item is not used\n", pkg, k_mf_key[k], k_kind_type[it->kind]);
             continue;
         }
-        it->mf[k] = add_model_file(dir, folder, name, k == MF_BOARD, pkg);
+        it->mf[k] = add_model_file(dir, folder, name, k_mf_arc[k], pkg);
     }
 }
 
-#define HAS_MODEL(it) ((it)->model >= 0 || (it)->mf[MF_BODY] >= 0 || (it)->mf[MF_HEAD] >= 0 || (it)->mf[MF_BOARD] >= 0)
+/* An outfit that is a character of its own: pictures of its own. */
+#define OWN_CHARACTER(it) ((it)->model < 0 && ((it)->mf[MF_SUIT] >= 0 || (it)->mf[MF_BOOT] >= 0 || \
+                                               (it)->mf[MF_FACE] >= 0 || (it)->mf[MF_HELMET] >= 0))
+
+static int has_model(const Item *it)
+{
+    int k;
+    if (it->model >= 0) return 1;
+    for (k = 0; k < MF_N; k++) if (it->mf[k] >= 0) return 1;
+    return 0;
+}
+#define HAS_MODEL(it) has_model(it)
 
 /* A package folder. Format 2: its "items", each an outfit, a board or UI
  * pictures with its own "type", "rider", "outfit" / "board", "name" and
@@ -558,12 +592,13 @@ static void load_package(int dir_kind, const char *dir_name, const WCHAR *dir, c
         if (q->kind == K_UI)
             fprintf(stderr, "[CUSTOMTEX]   ui pictures (%d files): always used\n", q->nfile);
         else
-            fprintf(stderr, "[CUSTOMTEX]   %s %s %d%s%s%s (%d files%s%s%s%s%s)%s\n",
+            fprintf(stderr, "[CUSTOMTEX]   %s %s %d%s%s%s (%d files%s%s%s%s%s%s)%s\n",
                     q->rider >= 0 ? k_riders[q->rider] : q->rider == RIDER_ANY ? "every rider's" : "?",
                     q->kind == K_SKIN ? "outfit" : "board", q->slot, q->name[0] ? " \"" : "", q->name,
                     q->name[0] ? "\"" : "", q->nfile, q->model >= 0 ? ", model " : "",
                     q->model >= 0 ? k_models[q->model] : "", q->mf[MF_BODY] >= 0 ? ", body model" : "",
                     q->mf[MF_HEAD] >= 0 ? ", head model" : "", q->mf[MF_BOARD] >= 0 ? ", board model" : "",
+                    OWN_CHARACTER(q) ? ", own pictures" : q->mf[MF_PICTURE] >= 0 ? ", picture file" : "",
                     q->rider == -1 ? ": no such rider, never offered" : "");
     }
 }
@@ -855,6 +890,11 @@ static void apply(void)
 #define NAMES_BODY     0x1C1240u /* the model names: 13 bodies, 13 heads */
 #define NAMES_HEAD     0x1C1274u
 #define NAME_BOARD     0x1C181Cu /* board.mxf */
+#define NAMES_SUIT     0x1C12A8u /* suit / boot pictures, two per +0x64 */
+#define NAMES_FACE     0x1C1560u /* head / helmet pictures, two per +0x6C */
+#define NAMES_PICTURE  0x1C15D0u /* board pictures, one per +0x60 */
+#define LOAD_PICTURE   0x04u
+#define LOAD_SUIT      0x08u
 #define LOAD_WHAT      0xDu      /* 0x106C70's third argument, its second byte */
 #define LOAD_MODELS    0x01u
 #define LOAD_BOARD     0x02u
@@ -889,7 +929,7 @@ static uint32_t mf_name(int id)
     int k;
     if (!m->served) return 0;
     if (!m->gname && (m->gname = xbox_HeapAlloc(32, 16)) != 0) {
-        _snprintf(text, sizeof text, "|data/char/zzm%02d.mxf", id);
+        _snprintf(text, sizeof text, m->board == ARC_TEX ? "|data/char/zzt%02d.xsh" : "|data/char/zzm%02d.mxf", id);
         text[sizeof text - 1] = 0;
         for (k = 0; k < 32; k++) MEM8(m->gname + (uint32_t)k) = (uint8_t)text[k];
     }
@@ -918,7 +958,7 @@ static int stream_ok(uint32_t s)
 void hook_charload_00106C70(void);
 void hook_charload_00106C70(void)
 {
-    uint32_t ch = MEM32(g_esp + 4u), d, src, rec, suit, b, k, at_addr[3], was[3];
+    uint32_t ch = MEM32(g_esp + 4u), d, src, rec, suit, b, k, at_addr[MF_N], was[MF_N];
     const Item *skin = NULL, *board = NULL;
     int i, at = -1, free_at = -1, rider = -1, outfit = -1, n = 0, model, live;
 
@@ -952,7 +992,7 @@ void hook_charload_00106C70(void)
     live = stream_ok(MEM32(g_ecx + 8u)) && (MEM32(g_ecx + 0xCu) == 0 || stream_ok(MEM32(g_ecx + 0xCu)));
 
     /* A character model: a copy of the record with its numbers. */
-    model = skin ? skin->model : -1;
+    model = skin ? (OWN_CHARACTER(skin) ? MODEL_MMM : skin->model) : -1;   /* own: in Mix Master Mike's place */
     if (!live) model = s_worn[at].shown;     /* no model can load here: the one on show stays */
     if (model >= 0 && (s_worn[at].copy || (s_worn[at].copy = xbox_HeapAlloc(DESC_SIZE, 16)) != 0)) {
         for (k = 0; k < DESC_SIZE; k += 4) MEM32(s_worn[at].copy + k) = MEM32(src + k);
@@ -979,7 +1019,7 @@ void hook_charload_00106C70(void)
         return;
     }
     if (item_key(skin) != s_worn[at].skin || item_key(board) != s_worn[at].board) {
-        MEM8(g_esp + LOAD_WHAT) |= LOAD_MODELS | LOAD_HEAD | LOAD_BOARD;
+        MEM8(g_esp + LOAD_WHAT) |= LOAD_MODELS | LOAD_HEAD | LOAD_BOARD | LOAD_SUIT | LOAD_PICTURE;
         s_worn[at].pending = 1;
     }
     if (MEM8(g_esp + LOAD_WHAT) & LOAD_MODELS) s_worn[at].shown = model;
@@ -1003,18 +1043,32 @@ void hook_charload_00106C70(void)
     s_worn[at].skin = item_key(skin);
     s_worn[at].board = item_key(board);
 
-    /* Model files: the names are the package's members while it loads. */
-    if (skin && skin->mf[MF_BODY] >= 0 && MEM32(rec + D_BODY) < N_MODELS && mf_name(skin->mf[MF_BODY]))
-        at_addr[n++] = NAMES_BODY + 4u * MEM32(rec + D_BODY);
-    if (skin && skin->mf[MF_HEAD] >= 0 && MEM32(rec + D_HEAD) < N_MODELS && mf_name(skin->mf[MF_HEAD]))
-        at_addr[n++] = NAMES_HEAD + 4u * MEM32(rec + D_HEAD);
-    if (board && mf_name(board->mf[MF_BOARD]))
-        at_addr[n++] = NAME_BOARD;
-    for (i = 0; i < n; i++) {
-        int id = at_addr[i] == NAME_BOARD ? board->mf[MF_BOARD]
-               : at_addr[i] >= NAMES_HEAD ? skin->mf[MF_HEAD] : skin->mf[MF_BODY];
-        was[i] = MEM32(at_addr[i]);
-        MEM32(at_addr[i]) = s_mf[id].gname;
+    /* Package files: the names are the package's members while it loads. */
+    {
+        uint32_t ix[MF_N];
+        int k;
+        ix[MF_BODY] = NAMES_BODY + 4u * MEM32(rec + D_BODY);
+        ix[MF_HEAD] = NAMES_HEAD + 4u * MEM32(rec + D_HEAD);
+        ix[MF_BOARD] = NAME_BOARD;
+        ix[MF_SUIT] = NAMES_SUIT + 8u * MEM32(rec + D_SUIT);
+        ix[MF_BOOT] = ix[MF_SUIT] + 4u;
+        ix[MF_FACE] = NAMES_FACE + 8u * MEM32(rec + D_HEADTEX);
+        ix[MF_HELMET] = ix[MF_FACE] + 4u;
+        ix[MF_PICTURE] = NAMES_PICTURE + 4u * MEM32(rec + D_BOARD);
+        for (k = 0; k < MF_N; k++) {
+            const Item *it = k_mf_board[k] ? board : skin;
+            uint32_t g;
+            if (!it || it->mf[k] < 0) continue;
+            if ((k == MF_BODY || k == MF_HEAD) && MEM32(rec + (k == MF_BODY ? D_BODY : D_HEAD)) >= N_MODELS) continue;
+            if ((k == MF_SUIT || k == MF_BOOT) && MEM32(rec + D_SUIT) > MMM_SUIT) continue;
+            if ((k == MF_FACE || k == MF_HELMET) && MEM32(rec + D_HEADTEX) >= N_MODELS) continue;
+            if (k == MF_PICTURE && MEM32(rec + D_BOARD) >= N_RIDERS * N_BOARDS + 2u) continue;
+            if (!(g = mf_name(it->mf[k]))) continue;
+            at_addr[n] = ix[k];
+            was[n] = MEM32(ix[k]);
+            MEM32(ix[k]) = g;
+            n++;
+        }
     }
     {   /* (the log) the loader's model and board streams, which the load goes through */
         uint32_t L = g_ecx, s8 = MEM32(L + 8u), sC = MEM32(L + 0xCu);
@@ -1086,45 +1140,57 @@ static int ends_with_ci(const char *s, const char *tail)
 
 static int archive_match(const char *xbox_path)
 {
-    return (s_nmf_kind[0] && ends_with_ci(xbox_path, "\\data\\char\\mdlxbx.big")) ||
-           (s_nmf_kind[1] && ends_with_ci(xbox_path, "\\data\\char\\brdxbx.big"));
+    return (s_nmf_kind[ARC_MDL] && ends_with_ci(xbox_path, "\\data\\char\\mdlxbx.big")) ||
+           (s_nmf_kind[ARC_BRD] && ends_with_ci(xbox_path, "\\data\\char\\brdxbx.big")) ||
+           (s_nmf_kind[ARC_TEX] && ends_with_ci(xbox_path, "\\data\\char\\texxbx.big"));
 }
 
-/* The archive with the model files of its kind appended; NULL: the game's own. */
+/* The archive with the package files of its kind appended; NULL: the game's
+ * own. mdlxbx.big and brdxbx.big are c0fb (24-bit offsets and sizes),
+ * texxbx.big is BIGF ("BIGF", size, count, header size, then per member a
+ * 32-bit offset and size and its name; all big-endian). Members are RefPack,
+ * a file that is not is stored in RefPack's literal blocks; data at 128-byte
+ * steps. */
 static void *archive_rewrite(const char *xbox_path, const void *data, uint32_t size, uint32_t *out_size)
 {
     const uint8_t *d = (const uint8_t *)data;
-    int board = ends_with_ci(xbox_path, "\\data\\char\\brdxbx.big"), n, m = 0, i, ids[MF_MAX];
-    uint8_t *add[MF_MAX], *out;
-    size_t addn[MF_MAX], hdr, pos, q;
-    uint32_t off[MF_MAX + 64], len[MF_MAX + 64];
-    const char *nm[MF_MAX + 64];
+    int arc = ends_with_ci(xbox_path, "\\data\\char\\brdxbx.big") ? ARC_BRD
+            : ends_with_ci(xbox_path, "\\data\\char\\texxbx.big") ? ARC_TEX : ARC_MDL;
+    int bigf = arc == ARC_TEX, osz = bigf ? 4 : 3, n, m = 0, i, ids[MF_MAX];
+    uint8_t *add[MF_MAX], *out = NULL;
+    size_t addn[MF_MAX], hdr, pos, q, total;
+    uint32_t *off, *len;
+    const char **nm;
     char names[MF_MAX][24];
 
-    if (size < 6 || d[0] != 0xC0 || d[1] != 0xFB) return NULL;
-    n = (int)rdbe(d + 4, 2);
-    if (n > 64) return NULL;
-    for (q = 6, i = 0; i < n; i++) {                       /* the game's members */
-        if (q + 7 > size) return NULL;
-        off[i] = rdbe(d + q, 3);
-        len[i] = rdbe(d + q + 3, 3);
-        nm[i] = (const char *)d + q + 6;
-        q += 6;
+    if (bigf ? size < 16 || memcmp(d, "BIGF", 4) : size < 6 || d[0] != 0xC0 || d[1] != 0xFB) return NULL;
+    n = bigf ? (int)rdbe(d + 8, 4) : (int)rdbe(d + 4, 2);
+    if (n <= 0 || n > 4096) return NULL;
+    off = (uint32_t *)malloc((size_t)n * sizeof *off);
+    len = (uint32_t *)malloc((size_t)n * sizeof *len);
+    nm = (const char **)malloc((size_t)n * sizeof *nm);
+    if (!off || !len || !nm) goto fail;
+    for (q = bigf ? 16 : 6, i = 0; i < n; i++) {                /* the game's members */
+        if (q + 2 * (size_t)osz + 1 > size) goto fail;
+        off[i] = rdbe(d + q, osz);
+        len[i] = rdbe(d + q + osz, osz);
+        nm[i] = (const char *)d + q + 2 * osz;
+        q += 2 * (size_t)osz;
         while (q < size && d[q]) q++;
-        if (++q > size || off[i] + len[i] > size) return NULL;
+        if (++q > size || (uint64_t)off[i] + len[i] > size) goto fail;
     }
-    for (i = 0; i < s_nmf; i++) {                          /* ours */
+    for (i = 0; i < s_nmf; i++) {                               /* ours */
         size_t fl = 0, w, p;
         uint8_t *f;
-        if (s_mf[i].board != board) continue;
+        if (s_mf[i].board != arc) continue;
         if (!(f = (uint8_t *)read_file(s_mf[i].path, 15u << 20, &fl))) {
-            fprintf(stderr, "[CUSTOMTEX] model file %ls could not be read\n", s_mf[i].path);
+            fprintf(stderr, "[CUSTOMTEX] package file %ls could not be read\n", s_mf[i].path);
             continue;
         }
         if (fl > 5 && f[1] == 0xFB && (f[0] == 0x10 || f[0] == 0x11 || f[0] == 0x90 || f[0] == 0x91)) {
-            add[m] = f;                                    /* RefPack already */
+            add[m] = f;                                         /* RefPack already */
             addn[m] = fl;
-        } else {                                           /* stored in literal blocks */
+        } else {                                                /* stored in literal blocks */
             uint8_t *r = (uint8_t *)malloc(5 + fl + fl / 112 + 8);
             if (!r) { free(f); continue; }
             r[0] = 0x10; r[1] = 0xFB;
@@ -1143,46 +1209,55 @@ static void *archive_rewrite(const char *xbox_path, const void *data, uint32_t s
             add[m] = r;
             addn[m] = w;
         }
-        _snprintf(names[m], sizeof names[m], "data/char/zzm%02d.mxf", i);
-        s_mf[i].served = 1;
+        _snprintf(names[m], sizeof names[m], bigf ? "data/char/zzt%02d.xsh" : "data/char/zzm%02d.mxf", i);
+        names[m][sizeof names[m] - 1] = 0;
         ids[m++] = i;
     }
-    if (!m) return NULL;
-    for (hdr = 6, i = 0; i < n; i++) hdr += 6 + strlen(nm[i]) + 1;
-    for (i = 0; i < m; i++) hdr += 6 + strlen(names[i]) + 1;
-    pos = (hdr + 0x7F) & ~(size_t)0x7F;
-    {
-        size_t total = pos;
-        for (i = 0; i < n; i++) total = ((total + len[i] + 0x7F) & ~(size_t)0x7F);
-        for (i = 0; i < m; i++) total = ((total + addn[i] + 0x7F) & ~(size_t)0x7F);
-        if (total >= (1u << 24) || !(out = (uint8_t *)calloc(1, total))) {
-            fprintf(stderr, "[CUSTOMTEX] %s: the model files make it too big (%u bytes): the game's own\n", xbox_path, (unsigned)total);
-            for (i = 0; i < m; i++) free(add[i]);
-            return NULL;
-        }
-        *out_size = (uint32_t)total;
+    if (!m) goto fail;
+    for (hdr = bigf ? 16 : 6, i = 0; i < n; i++) hdr += 2 * (size_t)osz + strlen(nm[i]) + 1;
+    for (i = 0; i < m; i++) hdr += 2 * (size_t)osz + strlen(names[i]) + 1;
+    total = pos = (hdr + 0x7F) & ~(size_t)0x7F;
+    for (i = 0; i < n; i++) total = (total + len[i] + 0x7F) & ~(size_t)0x7F;
+    for (i = 0; i < m; i++) total = (total + addn[i] + 0x7F) & ~(size_t)0x7F;
+    if (total >= (bigf ? (32u << 20) : (1u << 24)) || !(out = (uint8_t *)calloc(1, total))) {
+        fprintf(stderr, "[CUSTOMTEX] %s: the package files make it too big (%u bytes): the game's own\n", xbox_path, (unsigned)total);
+        for (i = 0; i < m; i++) free(add[i]);
+        goto fail;
     }
-    out[0] = 0xC0; out[1] = 0xFB;
-    wrbe(out + 2, (uint32_t)(hdr - 4), 2);
-    wrbe(out + 4, (uint32_t)(n + m), 2);
-    for (q = 6, i = 0; i < n + m; i++) {
+    *out_size = (uint32_t)total;
+    if (bigf) {
+        memcpy(out, "BIGF", 4);
+        wrbe(out + 4, (uint32_t)total, 4);
+        wrbe(out + 8, (uint32_t)(n + m), 4);
+        wrbe(out + 12, (uint32_t)hdr, 4);
+    } else {
+        out[0] = 0xC0; out[1] = 0xFB;
+        wrbe(out + 2, (uint32_t)(hdr - 4), 2);
+        wrbe(out + 4, (uint32_t)(n + m), 2);
+    }
+    for (q = bigf ? 16 : 6, i = 0; i < n + m; i++) {
         const char *name = i < n ? nm[i] : names[i - n];
         size_t sz = i < n ? len[i] : addn[i - n];
-        wrbe(out + q, (uint32_t)pos, 3);
-        wrbe(out + q + 3, (uint32_t)sz, 3);
-        memcpy(out + q + 6, name, strlen(name) + 1);
-        q += 6 + strlen(name) + 1;
+        wrbe(out + q, (uint32_t)pos, osz);
+        wrbe(out + q + osz, (uint32_t)sz, osz);
+        memcpy(out + q + 2 * osz, name, strlen(name) + 1);
+        q += 2 * (size_t)osz + strlen(name) + 1;
         memcpy(out + pos, i < n ? d + off[i] : add[i - n], sz);
         pos = (pos + sz + 0x7F) & ~(size_t)0x7F;
     }
-    for (i = 0; i < m; i++) free(add[i]);
+    for (i = 0; i < m; i++) { free(add[i]); s_mf[ids[i]].served = 1; }
     {
-        static int told[2];
-        if (!told[board]) {
-            told[board] = 1;
-            fprintf(stderr, "[CUSTOMTEX] %s: %d model file%s added (zzm%02d..)\n", xbox_path, m, m == 1 ? "" : "s", ids[0]);
+        static int told[3];
+        if (!told[arc]) {
+            told[arc] = 1;
+            fprintf(stderr, "[CUSTOMTEX] %s: %d package file%s added (%s%02d..)\n", xbox_path, m, m == 1 ? "" : "s",
+                    bigf ? "zzt" : "zzm", ids[0]);
         }
     }
+fail:
+    free(off);
+    free(len);
+    free(nm);
     return out;
 }
 
@@ -1220,7 +1295,7 @@ void customtextures_init(void)
     apply();
     if (s_nmf) {
         xbox_file_add_hook(archive_match, archive_rewrite);
-        printf("Model mods: %d model files (%d character, %d board)\n", s_nmf, s_nmf_kind[0], s_nmf_kind[1]);
+        printf("Model mods: %d files (%d character models, %d board models, %d pictures)\n", s_nmf, s_nmf_kind[ARC_MDL], s_nmf_kind[ARC_BRD], s_nmf_kind[ARC_TEX]);
     }
 }
 
