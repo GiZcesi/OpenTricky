@@ -1105,20 +1105,22 @@ void sub_0007FA00(void);
 void hook_feride_0007FA00(void);
 void hook_feride_0007FA00(void)
 {
-    uint32_t ch = g_ecx, g, fe, L;
+    uint32_t self = g_ecx, ch = self >= 0x1000u ? MEM32(self + 0x98u) : 0, g, fe, L;   /* +0x98: its character (0x106C70's) */
     int i;
-    for (i = 0; s_npkg && i < (int)(sizeof s_worn / sizeof s_worn[0]); i++) {
+    static int said;
+    if (!said++) fprintf(stderr, "[CUSTOMTEX] front-end rider update reached (0x%08X, character 0x%08X)\n", self, ch);
+    for (i = 0; s_npkg && ch && i < (int)(sizeof s_worn / sizeof s_worn[0]); i++) {
         if (s_worn[i].ch != ch || !s_worn[i].want || s_worn[i].kicked) continue;
         g = MEM32(GAME_GLOBALS);
         if (guest_ok(g) && guest_ok(fe = MEM32(g + 0x730u)) && guest_ok(L = MEM32(fe + 0x14u)) &&
             guest_ok(MEM32(L + 8u)) && stream_ok(MEM32(L + 8u))) {
             s_worn[i].kicked = 1;
-            MEM8(ch + 0x148u) = 1;
+            MEM8(self + 0x148u) = 1;
             fprintf(stderr, "[CUSTOMTEX] character 0x%08X: reloaded for its model change\n", ch);
         }
         break;
     }
-    g_ecx = ch;
+    g_ecx = self;
     sub_0007FA00();
 }
 
