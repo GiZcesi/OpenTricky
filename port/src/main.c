@@ -48,6 +48,8 @@
 /* xboxrecomp runtime headers */
 #include <xbox/xboxrecomp.h>
 #include "kernel/xbox_xdvdfs.h"
+#include "kernel/xbox_file_hook.h"   /* xbox_file_set_override_dir */
+#include "custommaps.h"
 #include "launcher.h"
 #include "version.h"
 #include "hostui.h"
@@ -1447,6 +1449,25 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         crashreport_private_folder(save_dir);   /* blanked in crash dumps */
 
         xbox_path_init(game_dir, save_dir);
+
+        /* mods\override next to the executable: files there replace the disc's
+         * (same relative path, e.g. mods\override\data\models\gari.big). */
+        {
+            WCHAR exe[MAX_PATH], dir[MAX_PATH], *slash;
+            DWORD n = GetModuleFileNameW(NULL, exe, MAX_PATH), a;
+            if (n && n < MAX_PATH && (slash = wcsrchr(exe, L'\\')) != NULL) {
+                *slash = 0;
+                _snwprintf(dir, MAX_PATH, L"%ls\\mods\\override", exe);
+                dir[MAX_PATH - 1] = 0;
+                a = GetFileAttributesW(dir);
+                if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY)) {
+                    xbox_file_set_override_dir(dir);
+                    printf("File overrides: %ls\n", dir);
+                }
+            }
+        }
+        /* mods\maps next to the executable: custom map packages (custommaps.h). */
+        custommaps_init();
     }
 
 

@@ -1,0 +1,5 @@
+# Your own files and the converter's output: never in the repository.
+output/
+work/
+xbox/
+__pycache__/
