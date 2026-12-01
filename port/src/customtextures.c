@@ -989,6 +989,12 @@ void hook_charload_00106C70(void)
         was[i] = MEM32(at_addr[i]);
         MEM32(at_addr[i]) = s_mf[id].gname;
     }
+    {   /* (the log) the loader's model and board streams, which the load goes through */
+        uint32_t L = g_ecx, s8 = MEM32(L + 8u), sC = MEM32(L + 0xCu);
+        uint32_t v8 = s8 >= 0x1000u ? MEM32(s8) : 0, vC = sC >= 0x1000u ? MEM32(sC) : 0;
+        fprintf(stderr, "[CUSTOMTEX] character 0x%08X: load flags 0x%02X, loader 0x%08X: stream+8 0x%08X (vt 0x%08X, +3C 0x%08X) stream+C 0x%08X (vt 0x%08X)\n",
+                ch, MEM8(g_esp + LOAD_WHAT), L, s8, v8, v8 >= 0x1000u ? MEM32(v8 + 0x3Cu) : 0, sC, vC);
+    }
     sub_00106C70();
     for (i = n - 1; i >= 0; i--) MEM32(at_addr[i]) = was[i];
     if (s_worn[at].pending) {
