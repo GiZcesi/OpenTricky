@@ -37,6 +37,12 @@
  * wearing a model gets a copy with the model's numbers, put at +0x494 (the
  * front end sets +0x494 again before every load). The outfit screen's
  * character reloads when +0x148 is set (0x7FA00, as 0x7EB30 does).
+ * 0x106C70's third argument says what to load, its second byte: 0x01 the
+ * body and head models, 0x02 the board model, 0x04 the board picture,
+ * 0x08 the suit and boots, 0x10 the head and helmet (0x106AE0 / 0x106AF0:
+ * all of them; the outfit screen's reload 0x106B00 + 0x7FA52: the board
+ * model and the suit only, the rider keeping the models it has). When the
+ * model a rider wears changes, the models and head are asked for as well.
  */
 #define COBJMACROS
 #include <windows.h>
@@ -777,6 +783,9 @@ static void apply(void)
 #define D_HEADTEX      0x6Cu
 #define D_HEAD         0x70u
 #define MMM_SUIT       84u       /* mmm1_suit / mmm1_boot */
+#define LOAD_WHAT      0xDu      /* 0x106C70's third argument, its second byte */
+#define LOAD_MODELS    0x01u
+#define LOAD_HEAD      0x10u
 
 uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment);   /* kernel: guest heap */
 void sub_00106C70(void);
@@ -818,8 +827,10 @@ void hook_charload_00106C70(void)
     if (model < 0) {
         if (at >= 0) {
             if (d == s_worn[at].copy) MEM32(ch + CHAR_DESC) = src;      /* back to the game's own */
-            if (s_worn[at].model >= 0)
+            if (s_worn[at].model >= 0) {
+                MEM8(g_esp + LOAD_WHAT) |= LOAD_MODELS | LOAD_HEAD;      /* the rider's own models again */
                 fprintf(stderr, "[CUSTOMTEX] %s outfit %d: the rider's own model again\n", k_riders[rider < 0 ? 0 : rider], outfit + 1);
+            }
             s_worn[at].model = -1;
         }
         sub_00106C70();
@@ -843,10 +854,12 @@ void hook_charload_00106C70(void)
     MEM32(s_worn[at].copy + D_HEADTEX) = (uint32_t)model;
     MEM32(s_worn[at].copy + D_SUIT) = model == MODEL_MMM ? MMM_SUIT : (uint32_t)(model * N_OUTFITS + outfit);
     MEM32(ch + CHAR_DESC) = s_worn[at].copy;
-    if (s_worn[at].model != model)
+    if (s_worn[at].model != model) {
+        MEM8(g_esp + LOAD_WHAT) |= LOAD_MODELS | LOAD_HEAD;
         fprintf(stderr, "[CUSTOMTEX] %s outfit %d wears the %s model (character 0x%08X, record 0x%08X: "
                         "board %u suit %u body %u head %u/%u)\n", k_riders[rider], outfit + 1, k_models[model], ch, src,
                 MEM32(src + 0x60u), suit, MEM32(src + D_BODY), MEM32(src + D_HEADTEX), MEM32(src + D_HEAD));
+    }
     s_worn[at].model = model;
     sub_00106C70();
 }
