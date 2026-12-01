@@ -24,6 +24,12 @@
  *     custom_texture_choices.json beside the saves. The chosen package's
  *     name for that outfit or board takes the place of the game's own at
  *     the top of the screen.
+ *   - a skin item may also name a character "model" instead of (or as well
+ *     as) pictures: "model": "mmm" (or { "character": "mmm" }) puts one of
+ *     the game's own character models on the rider -- for now the riders'
+ *     and Mix Master Mike's ("mmm"; his suit and head pictures come with
+ *     him). "rider": "any" with "outfit": 0 offers an item on every outfit
+ *     of every rider. Chosen like any skin, and "Original" takes it off.
  * No package: nothing is hooked and nothing is looked up. */
 #ifndef CUSTOMTEXTURES_H
 #define CUSTOMTEXTURES_H
@@ -48,5 +54,8 @@ void customtextures_mkprompts(uint32_t self, uint32_t mask_at);
 void customtextures_prompts(uint32_t self, uint32_t mask_at);
 /* A text widget's draw: 1 when the list was drawn in its place. */
 int customtextures_draw(uint32_t widget);
+/* 0x106C70, a rider put together (the outfit screen's and the race's):
+ * the chosen character model, if any (hooked from custommaps_lookup). */
+void hook_charload_00106C70(void);
 
 #endif
