@@ -940,6 +940,14 @@ static uint32_t mf_name(int id)
  * (a copy, for a character model), and what they wear (item_key). */
 static struct { uint32_t ch, orig, copy, handle; int skin, board, pending, shown, want, loading, kicked; } s_worn[64];
 
+/* When an outfit or board screen last ran its update (every frame while it is
+ * up). No model loads while one is up: a model swapped under the outfit
+ * screen's rider crashes its draw (0x1033D0), so the change waits for
+ * character select (hook_feride_0007FA00). */
+static ULONGLONG s_dressing_at;
+static int dressing(void) { return s_dressing_at && GetTickCount64() - s_dressing_at < 300u; }
+
+
 /* 0x106C70 (thiscall, character at [esp + 4]): a rider is about to be put
  * together from [character + 0x494]. */
 /* The loader's model stream works (a real object, its vtable in .rdata and its
@@ -990,7 +998,7 @@ static void charload(void (*orig)(void), int sync)
         s_worn[at].skin = s_worn[at].board = -1;
         s_worn[at].shown = -1;
     }
-    live = sync || stream_ok(MEM32(g_ecx + 8u));
+    live = sync || (stream_ok(MEM32(g_ecx + 8u)) && !dressing());
 
     /* A character model: a copy of the record with its numbers. */
     model = skin ? (OWN_CHARACTER(skin) ? MODEL_MMM : skin->model) : -1;   /* own: in Mix Master Mike's place */
@@ -1136,6 +1144,7 @@ void hook_feride_0007FA00(void)
     if (!said++) fprintf(stderr, "[CUSTOMTEX] front-end rider update reached (0x%08X, character 0x%08X)\n", self, ch);
     for (i = 0; s_npkg && ch && i < (int)(sizeof s_worn / sizeof s_worn[0]); i++) {
         if (s_worn[i].ch != ch || !s_worn[i].want || s_worn[i].kicked) continue;
+        if (dressing()) break;               /* back at character select first */
         g = MEM32(GAME_GLOBALS);
         if (guest_ok(g) && guest_ok(fe = MEM32(g + 0x730u)) && guest_ok(L = MEM32(fe + 0x14u)) &&
             guest_ok(MEM32(L + 8u)) && stream_ok(MEM32(L + 8u))) {
@@ -1377,7 +1386,12 @@ static int screen_kind(uint32_t self)
     return vt == OUTFIT_VTABLE ? K_SKIN : vt == BOARD_VTABLE ? K_BOARD : -1;
 }
 
-int customtextures_screen(uint32_t self) { return s_npkg > 0 && screen_kind(self) >= 0; }
+int customtextures_screen(uint32_t self)
+{
+    if (screen_kind(self) < 0) return 0;
+    s_dressing_at = GetTickCount64();
+    return s_npkg > 0;
+}
 
 static uint32_t screen_char(uint32_t self)
 {
