@@ -174,6 +174,120 @@ static BOOL iso_try_open(PXBOX_OBJECT_ATTRIBUTES oa, PHANDLE out, NTSTATUS *stat
     return TRUE;
 }
 
+/* ---- Loose-file override folder (xbox_file_hook.h) ----------------------
+ *
+ * A file placed at <override dir>\<disc path> replaces the disc's file of
+ * that name for read-only opens, whether the disc is an ISO or extracted
+ * files. A file the disc does not have at all can be added the same way.
+ * Nothing on the disc or in the extracted files is changed. */
+static WCHAR s_override_dir[MAX_PATH];
+
+/* Single-file redirects (xbox_file_set_redirect): a game-disc path served
+ * from a given host file, checked before the override folder. Set and
+ * cleared on the game thread, between loads. */
+#define REDIRECT_MAX 4
+static struct { char rel[128]; WCHAR host[MAX_PATH]; } s_redirect[REDIRECT_MAX];
+
+static void redirect_norm(const char *in, char *out, size_t n)
+{
+    size_t i = 0;
+    while (*in == '\\' || *in == '/') in++;
+    for (; *in && i + 1 < n; in++, i++) {
+        char c = *in;
+        if (c == '/') c = '\\';
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+        out[i] = c;
+    }
+    out[i] = 0;
+}
+
+void xbox_file_set_redirect(const char *rel, const wchar_t *host)
+{
+    char key[128];
+    int i, free_slot = -1;
+    if (!rel || !rel[0]) return;
+    redirect_norm(rel, key, sizeof key);
+    for (i = 0; i < REDIRECT_MAX; i++) {
+        if (s_redirect[i].rel[0] && strcmp(s_redirect[i].rel, key) == 0) {
+            if (!host || !host[0]) {
+                s_redirect[i].rel[0] = 0;
+                xbox_log(XBOX_LOG_INFO, XBOX_LOG_FILE, "File redirect removed: %s", key);
+                return;
+            }
+            break;
+        }
+        if (!s_redirect[i].rel[0] && free_slot < 0) free_slot = i;
+    }
+    if (!host || !host[0]) return;
+    if (i == REDIRECT_MAX) {
+        if (free_slot < 0) return;
+        i = free_slot;
+    }
+    strcpy(s_redirect[i].rel, key);
+    wcsncpy(s_redirect[i].host, host, MAX_PATH - 1);
+    s_redirect[i].host[MAX_PATH - 1] = 0;
+    xbox_log(XBOX_LOG_INFO, XBOX_LOG_FILE, "File redirect: %s -> %S", key, s_redirect[i].host);
+}
+
+static BOOL redirect_host_path(const char *rel, WCHAR *out, DWORD out_sz)
+{
+    char key[128];
+    int i;
+    redirect_norm(rel, key, sizeof key);
+    for (i = 0; i < REDIRECT_MAX; i++)
+        if (s_redirect[i].rel[0] && strcmp(s_redirect[i].rel, key) == 0) {
+            DWORD attrs = GetFileAttributesW(s_redirect[i].host);
+            if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY)) return FALSE;
+            wcsncpy(out, s_redirect[i].host, out_sz - 1);
+            out[out_sz - 1] = 0;
+            return TRUE;
+        }
+    return FALSE;
+}
+
+void xbox_file_set_override_dir(const wchar_t *dir)
+{
+    if (!dir || !dir[0]) { s_override_dir[0] = 0; return; }
+    wcsncpy(s_override_dir, dir, MAX_PATH - 1);
+    s_override_dir[MAX_PATH - 1] = 0;
+    xbox_log(XBOX_LOG_INFO, XBOX_LOG_FILE, "File override folder: %S", s_override_dir);
+}
+
+/* Host path of the override for a game-disc path, if one exists there. */
+static BOOL override_host_path(const char *xbox_path, WCHAR *out, DWORD out_sz)
+{
+    const char *rel = NULL;
+    WCHAR wrel[MAX_PATH];
+    DWORD attrs;
+    if (!xbox_path) return FALSE;
+    if (!xbox_path_split_game_disc(xbox_path, &rel) || !rel[0] || strstr(rel, "..")) return FALSE;
+    if (redirect_host_path(rel, out, out_sz)) return TRUE;
+    if (!s_override_dir[0]) return FALSE;
+    if (!MultiByteToWideChar(CP_ACP, 0, rel, -1, wrel, MAX_PATH)) return FALSE;
+    for (WCHAR *p = wrel; *p; p++) if (*p == L'/') *p = L'\\';
+    if (_snwprintf(out, out_sz, L"%ls\\%ls", s_override_dir, wrel) < 0) return FALSE;
+    out[out_sz - 1] = 0;
+    attrs = GetFileAttributesW(out);
+    return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static BOOL override_try_open(PXBOX_OBJECT_ATTRIBUTES oa, ACCESS_MASK access, ULONG disposition,
+                              ULONG options, PHANDLE out, NTSTATUS *status)
+{
+    WCHAR host[MAX_PATH];
+    HANDLE h;
+    if (access & (XBOX_GENERIC_WRITE | XBOX_GENERIC_ALL | XBOX_FILE_WRITE_DATA | XBOX_FILE_APPEND_DATA)) return FALSE;
+    if (disposition != XBOX_FILE_OPEN && disposition != XBOX_FILE_OPEN_IF) return FALSE;
+    if (options & XBOX_FILE_DIRECTORY_FILE) return FALSE;
+    if (!override_host_path(get_xbox_path(oa), host, MAX_PATH)) return FALSE;
+    h = CreateFileW(host, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return FALSE;
+    xbox_log(XBOX_LOG_INFO, XBOX_LOG_FILE, "NtCreateFile: %s served from override %S", get_xbox_path(oa), host);
+    *out = h;
+    *status = STATUS_SUCCESS;
+    return TRUE;
+}
+
 /* Convert Xbox create disposition to Win32 */
 static DWORD xbox_disposition_to_win32(ULONG Disposition)
 {
@@ -240,6 +354,16 @@ static NTSTATUS nt_create_file(
 
     if (!FileHandle || !ObjectAttributes)
         return STATUS_INVALID_PARAMETER;
+
+    /* A file in the override folder replaces the disc's (read-only opens). */
+    {
+        NTSTATUS ov_status;
+        if (override_try_open(ObjectAttributes, DesiredAccess, CreateDisposition, CreateOptions,
+                              FileHandle, &ov_status)) {
+            if (IoStatusBlock) { IoStatusBlock->Status = ov_status; IoStatusBlock->Information = 1; }
+            return ov_status;
+        }
+    }
 
     /* Game disc served from a mounted ISO? Answer from the image and skip
      * the host filesystem entirely. Writes to the disc are refused with the
@@ -904,7 +1028,8 @@ NTSTATUS __stdcall xbox_NtQueryFullAttributesFile(
 
     if (!FileInformation)
         return STATUS_INVALID_PARAMETER;
-    if (!translate_obj_path(ObjectAttributes, win_path, MAX_PATH))
+    if (!override_host_path(get_xbox_path(ObjectAttributes), win_path, MAX_PATH) &&
+        !translate_obj_path(ObjectAttributes, win_path, MAX_PATH))
         return STATUS_OBJECT_PATH_NOT_FOUND;
 
     if (!GetFileAttributesExW(win_path, GetFileExInfoStandard, &fad)) {

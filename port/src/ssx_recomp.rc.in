@@ -93,3 +93,15 @@ BEGIN
     DEFPUSHBUTTON   "OK", IDOK, 196, 82, 54, 16
     PUSHBUTTON      "Cancel", IDCANCEL, 256, 82, 54, 16
 END
+
+/* The custom map selector's prompt (port/src/custommaps.c): the stick
+ * pressed, R3 (L3 kept for later), the same picture in every button style. */
+CM_R3           RCDATA "@SSX_BTNICONS_DRAWN@/cm_r3.png"
+CM_L3           RCDATA "@SSX_BTNICONS_DRAWN@/cm_l3.png"
+/* The selector list's arrow, pointing up (the down one is drawn flipped). */
+CM_ARROW        RCDATA "@SSX_BTNICONS_DRAWN@/cm_arrow.png"
+/* The selector list's slider: the track (stretched) and the piece that moves. */
+CM_SCROLL_TRACK RCDATA "@SSX_BTNICONS_DRAWN@/cm_scroll_track.png"
+CM_SCROLL_THUMB RCDATA "@SSX_BTNICONS_DRAWN@/cm_scroll_thumb.png"
+/* A custom map's venue screen when its package has no preview.png. */
+CM_NO_PREVIEW   RCDATA "@SSX_BTNICONS_DRAWN@/cm_no_preview.png"

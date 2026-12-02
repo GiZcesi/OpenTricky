@@ -90,10 +90,13 @@ if(SSX_LTO)
     if(CMAKE_C_FLAGS_RELEASE MATCHES "(^| )-g( |$)")
         add_link_options($<$<CONFIG:Release>:-g>)
     endif()
-    string(REGEX MATCHALL "-f(file|debug)-prefix-map=[^ ]+" _ssx_lto_path_maps "${CMAKE_C_FLAGS}")
-    if(_ssx_lto_path_maps)
-        add_link_options(${_ssx_lto_path_maps})
-    endif()
+    # A map may be quoted (a folder name with spaces): take it whole and drop
+    # the quotes; CMake quotes the option again for the link command.
+    string(REGEX MATCHALL "-f(file|debug)-prefix-map=(\"[^\"]*\"|[^ ]+)" _ssx_lto_path_maps "${CMAKE_C_FLAGS}")
+    foreach(_m IN LISTS _ssx_lto_path_maps)
+        string(REPLACE "\"" "" _m "${_m}")
+        add_link_options("${_m}")
+    endforeach()
     # The runtime's static libraries hold LTO objects: archive them with GCC's
     # wrappers (they load the LTO plugin).
     if(CMAKE_C_COMPILER_AR AND CMAKE_C_COMPILER_RANLIB)
@@ -203,6 +206,8 @@ set(GAME_SOURCES
     src/weather.c
     src/ctlscheme.c
     src/ps2legend.c
+    src/custommaps.c
+    src/customtextures.c
     src/extras_off.c
     src/fullfade.c
     src/hud_anchor.c

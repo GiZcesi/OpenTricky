@@ -1,0 +1,4 @@
+# Your own settings and pictures: never in the repository.
+texturetool-settings.json
+output/
+__pycache__/
