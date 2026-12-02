@@ -938,7 +938,8 @@ static uint32_t mf_name(int id)
 
 /* The characters wearing a model: the record the game gave them and ours
  * (a copy, for a character model), and what they wear (item_key). */
-static struct { uint32_t ch, orig, copy, handle; int skin, board, pending, shown, want, loading, kicked, reanim; } s_worn[64];
+static struct { uint32_t ch, orig, copy, handle; int skin, board, pending, shown, want, loading, kicked, reanim;
+         int built; uint32_t built_b, built_suit; } s_worn[64];   /* built: put together at once, with this board / suit */
 
 /* When an outfit or board screen last ran its update (every frame while it is
  * up). No model loads while one is up: a model swapped under the outfit
@@ -992,7 +993,7 @@ static void charload(void (*orig)(void), int sync)
 {
     uint32_t ch = MEM32(g_esp + 4u), d, src, rec, suit, b, k, at_addr[MF_N], was[MF_N];
     const Item *skin = NULL, *board = NULL;
-    int i, at = -1, free_at = -1, rider = -1, outfit = -1, n = 0, model, live, at_once = 0;
+    int i, at = -1, free_at = -1, rider = -1, outfit = -1, n = 0, model, live, at_once = 0, same = 0;
 
     if (!s_npkg || ch < 0x1000u || (d = MEM32(ch + CHAR_DESC)) < 0x1000u) { orig(); return; }
     for (i = 0; i < (int)(sizeof s_worn / sizeof s_worn[0]); i++) {
@@ -1026,8 +1027,9 @@ static void charload(void (*orig)(void), int sync)
     /* The same goes for any load of a rider wearing a mod there: the board
      * screen reloads its rider by itself (another board and back), and the
      * front end's load would put the game's own files back on. */
+    same = item_key(skin) == s_worn[at].skin && item_key(board) == s_worn[at].board && !s_worn[at].want;
     if (!sync && s_menus_settled &&
-        (item_key(skin) != s_worn[at].skin || item_key(board) != s_worn[at].board || s_worn[at].want ||
+        (!same ||
          ((skin || board) && (MEM8(g_esp + LOAD_WHAT) & (LOAD_MODELS | LOAD_BOARD | LOAD_PICTURE | LOAD_SUIT | LOAD_HEAD))))) {
         fprintf(stderr, "[CUSTOMTEX] character 0x%08X: menu load (flags 0x%02X) with a mod on: put together at once\n",
                 ch, MEM8(g_esp + LOAD_WHAT));
@@ -1053,6 +1055,17 @@ static void charload(void (*orig)(void), int sync)
     }
     rec = MEM32(ch + CHAR_DESC);
 
+    /* The board screen asks for its rider twice for one change (its own reload
+     * and the preview's): the rider put together at once already has all of
+     * it. Building it again straight away (its arena reset under the first
+     * build) crashed the game, so the same request again is left out. */
+    if (at_once && same && s_worn[at].built && s_worn[at].built_b == b && s_worn[at].built_suit == suit) {
+        static int said;
+        if (!said++) fprintf(stderr, "[CUSTOMTEX] character 0x%08X: asked again for the rider just put together: left out\n", ch);
+        g_eax = 0xFFFFFFFFu;
+        return;
+    }
+
     /* What changed is loaded (the outfit screen asks only for the suit). */
     if (!live) {
         /* The outfit / board screen: the suit and pictures only. The change is
@@ -1063,6 +1076,7 @@ static void charload(void (*orig)(void), int sync)
             s_worn[at].kicked = 0;
             if (!said++) fprintf(stderr, "[CUSTOMTEX] models can't load in the menus now: the model change shows in the race\n");
         }
+        s_worn[at].built = 0;
         orig();
         return;
     }
@@ -1142,9 +1156,15 @@ static void charload(void (*orig)(void), int sync)
         g_eax = 0xFFFFFFFFu;             /* 0x106C70's "no load": nothing for the front end to poll */
         s_worn[at].pending = 0;
         s_worn[at].reanim = 1;           /* the rebuild reset its animation: hook_feride_0007FA00 starts it again */
+        s_worn[at].built = 1;
+        s_worn[at].built_b = b;
+        s_worn[at].built_suit = suit;
         fprintf(stderr, "[CUSTOMTEX] character 0x%08X: model put together at once in the menus (record 0x%08X: body %u head %u)\n",
                 ch, rec, MEM32(rec + D_BODY), MEM32(rec + D_HEAD));
-    } else if (s_worn[at].pending) {
+    } else {
+        s_worn[at].built = 0;            /* the game's own load: its build, not ours */
+    }
+    if (!at_once && s_worn[at].pending) {
         s_worn[at].handle = g_eax;
         fprintf(stderr, "[CUSTOMTEX] character 0x%08X: model change loading (load %d, record 0x%08X: body %u head %u)\n",
                 ch, (int)g_eax, rec, MEM32(rec + D_BODY), MEM32(rec + D_HEAD));
