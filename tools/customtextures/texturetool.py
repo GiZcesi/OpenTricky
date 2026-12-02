@@ -126,13 +126,14 @@ def save_picture(rgba, tex, path):
 
 def texture_label(ref, tex):
     if ref.kind == "ui":
-        return tex.long_name if tex.long_name != tex.tag else tex.tag
+        uid = getattr(tex, "uid", tex.tag)
+        return tex.long_name if tex.long_name != tex.tag else uid
     return tag_name(tex.tag)
 
 
 def export_name(ref, tex):
     """The file name "Export all here..." gives a picture, and "Import folder..." reads back."""
-    return "%s_%s" % (os.path.splitext(ref.file_name)[0], tex.tag)
+    return "%s_%s" % (os.path.splitext(ref.file_name)[0], getattr(tex, "uid", tex.tag))
 
 
 def open_disc(path):
@@ -163,7 +164,7 @@ def match_folder(catalog, folder):
                 except ValueError:
                     continue
                 for i, t in enumerate(bank.textures):
-                    if t.tag.lower() == tag.lower():
+                    if getattr(t, "uid", t.tag).lower() == tag.lower():
                         hit = (path, ref, i)
                         break
                 if hit:

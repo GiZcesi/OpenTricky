@@ -6,6 +6,7 @@ A bank is named by its target: the path the game knows it by.
   data/char/brodi1_suit.xsh                a member of data/char/texxbx.big
   data/textures/fe_1.xsh                   a file of the disc
   data/textures/xboxload.big:ldtrackgari.xsh   a member of a .big of data/textures
+  data/models/ssxfe.big:data/models/ssxfe.xsh  the menus' 3D scene (MENU_SCENE)
 """
 import re
 import struct
@@ -14,6 +15,9 @@ from archives import big_members
 from shpx import Bank
 
 CHAR_ARCHIVE = "data/char/texxbx.big"
+# The menus' 3D scene (the platforms, speakers and the riders' banners): its
+# textures are matched in the game by their pictures, like any UI picture.
+MENU_SCENE = ("data/models/ssxfe.big",)
 
 RIDERS = {
     "brodi": "Brodi", "eddie": "Eddie", "elise": "Elise", "jp": "JP", "kaori": "Kaori",
@@ -115,7 +119,7 @@ class Catalog:
                     self.refs.append(classify(name.replace("\\", "/")))
         for path in disc.names():
             low = path.lower()
-            if not low.startswith("data/textures/"):
+            if not low.startswith("data/textures/") and low not in MENU_SCENE:
                 continue
             if low.endswith(".xsh"):
                 self.refs.append(BankRef(path, "ui"))
@@ -198,7 +202,16 @@ class Catalog:
     def bank(self, target):
         key = target.replace("\\", "/").lower()
         if key not in self._loaded:
-            self._loaded[key] = Bank.parse(self.raw(target))
+            bank = Bank.parse(self.raw(target))
+            # Each picture's name in the tool and its exported file: its tag,
+            # with its number when the bank has the tag more than once (the
+            # menus' scene names all 131 of its pictures "ssxf").
+            count = {}
+            for t in bank.textures:
+                count[t.tag.lower()] = count.get(t.tag.lower(), 0) + 1
+            for i, t in enumerate(bank.textures):
+                t.uid = t.tag if count[t.tag.lower()] == 1 else "%s_%03d" % (t.tag, i)
+            self._loaded[key] = bank
         return self._loaded[key]
 
     def item_refs(self, item):

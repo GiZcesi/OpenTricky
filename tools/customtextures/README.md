@@ -27,7 +27,7 @@ numpy and Pillow, the Python libraries the tool uses, are installed the first ti
 ## Making a package
 
 1. Double-click **`texture-tool.cmd`**. The first time, pick your disc image.
-2. On the left, open **Skins**, **Boards** or **UI** and pick a texture. For a skin: rider, outfit, then **Suit** or **Boots** (head and helmet are under **Every outfit**). Outfits and boards show the game's names and board types.
+2. On the left, open **Skins**, **Boards** or **UI** and pick a texture. The menus' 3D scene (the platforms, speakers and the riders' banners) is under **UI > ssxfe.big > ssxfe.xsh**; its pictures have no names of their own, so they are numbered. For a skin: rider, outfit, then **Suit** or **Boots** (head and helmet are under **Every outfit**). Outfits and boards show the game's names and board types.
 3. **Export PNG...** and edit the picture in any editor. Keep it the same size, or make it bigger at the same shape (512x512 can become 1024x1024 or 2048x2048) for an HD version. A picture of another shape is resized to the game's.
 4. **Import...** your picture. It shows in place of the game's; tick **Show the game's own picture** to compare. Import as many pictures as you like, for as many outfits, boards and UI files as you like: they all go in one package.
 5. **Name in the game**: with a texture of an outfit or board selected, type the name the game should show for it (for example "Element Alpine"). Left empty, the game shows the package's title.
