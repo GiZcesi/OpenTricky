@@ -1023,8 +1023,14 @@ static void charload(void (*orig)(void), int sync)
      * put together at once instead, the way a race does it (0x107200: the
      * files read by name, the rider built, same arguments), and the front end
      * is told no load is pending (-1). */
+    /* The same goes for any load of a rider wearing a mod there: the board
+     * screen reloads its rider by itself (another board and back), and the
+     * front end's load would put the game's own files back on. */
     if (!sync && s_menus_settled &&
-        (item_key(skin) != s_worn[at].skin || item_key(board) != s_worn[at].board || s_worn[at].want)) {
+        (item_key(skin) != s_worn[at].skin || item_key(board) != s_worn[at].board || s_worn[at].want ||
+         ((skin || board) && (MEM8(g_esp + LOAD_WHAT) & (LOAD_MODELS | LOAD_BOARD | LOAD_PICTURE | LOAD_SUIT | LOAD_HEAD))))) {
+        fprintf(stderr, "[CUSTOMTEX] character 0x%08X: menu load (flags 0x%02X) with a mod on: put together at once\n",
+                ch, MEM8(g_esp + LOAD_WHAT));
         orig = sub_00107200;
         sync = 1;
         live = 1;
