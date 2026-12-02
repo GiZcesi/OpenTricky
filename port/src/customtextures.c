@@ -938,7 +938,7 @@ static uint32_t mf_name(int id)
 
 /* The characters wearing a model: the record the game gave them and ours
  * (a copy, for a character model), and what they wear (item_key). */
-static struct { uint32_t ch, orig, copy, handle; int skin, board, pending, shown, want, loading, kicked; } s_worn[64];
+static struct { uint32_t ch, orig, copy, handle; int skin, board, pending, shown, want, loading, kicked, reanim; } s_worn[64];
 
 /* When an outfit or board screen last ran its update (every frame while it is
  * up). No model loads while one is up: a model swapped under the outfit
@@ -1135,6 +1135,7 @@ static void charload(void (*orig)(void), int sync)
     if (at_once) {
         g_eax = 0xFFFFFFFFu;             /* 0x106C70's "no load": nothing for the front end to poll */
         s_worn[at].pending = 0;
+        s_worn[at].reanim = 1;           /* the rebuild reset its animation: hook_feride_0007FA00 starts it again */
         fprintf(stderr, "[CUSTOMTEX] character 0x%08X: model put together at once in the menus (record 0x%08X: body %u head %u)\n",
                 ch, rec, MEM32(rec + D_BODY), MEM32(rec + D_HEAD));
     } else if (s_worn[at].pending) {
@@ -1207,6 +1208,15 @@ void hook_feride_0007FA00(void)
     int i;
     static int said;
     if (!said++) fprintf(stderr, "[CUSTOMTEX] front-end rider update reached (0x%08X, character 0x%08X)\n", self, ch);
+    /* A model rebuilt at once in the menus starts with no animation (its
+     * pose at rest: the rider sunk into the platform). +0x90 is the
+     * animation state played, +0x91 the one wanted: a different +0x90 has
+     * this update start the wanted one again. */
+    for (i = 0; ch && i < (int)(sizeof s_worn / sizeof s_worn[0]); i++) {
+        if (s_worn[i].ch != ch || !s_worn[i].reanim) continue;
+        s_worn[i].reanim = 0;
+        MEM8(self + 0x90u) = (uint8_t)(MEM8(self + 0x91u) ^ 0x80u);
+    }
     for (i = 0; s_npkg && ch && i < (int)(sizeof s_worn / sizeof s_worn[0]); i++) {
         if (s_worn[i].ch != ch || !s_worn[i].want || s_worn[i].kicked) continue;
         if (dressing()) break;               /* back at character select first */
