@@ -589,8 +589,13 @@ static void load_package(int dir_kind, const char *dir_name, const WCHAR *dir, c
     for (i = p.first; i < p.first + p.nitem; i++) {
         const Item *q = &s_item[i];
         s_nkind[q->kind]++;
-        if (q->kind == K_UI)
-            fprintf(stderr, "[CUSTOMTEX]   ui pictures (%d files): always used\n", q->nfile);
+        if (q->kind == K_UI) {
+            int k, slots = 0;
+            for (k = p.first; k < p.first + p.nitem; k++) slots |= s_item[k].kind != K_UI;
+            fprintf(stderr, "[CUSTOMTEX]   ui pictures (%d files): %s%s\n", q->nfile,
+                    !slots ? "always used" : "used while this package is chosen for ",
+                    !slots ? "" : q->rider >= 0 ? k_riders[q->rider] : "anyone");
+        }
         else
             fprintf(stderr, "[CUSTOMTEX]   %s %s %d%s%s%s (%d files%s%s%s%s%s%s)%s\n",
                     q->rider >= 0 ? k_riders[q->rider] : q->rider == RIDER_ANY ? "every rider's" : "?",
@@ -851,18 +856,45 @@ static void want_slot(char *want, int pkg, int kind, int rider, int slot)
         if (s_item[i].nfile && item_fits(&s_item[i], kind, rider, slot)) want[i] = 1;   /* pictures only */
 }
 
+/* A package with outfits or boards in it (not only UI pictures). */
+static int pkg_has_slots(int pkg)
+{
+    int i;
+    for (i = s_pkg[pkg].first; i < s_pkg[pkg].first + s_pkg[pkg].nitem; i++)
+        if (s_item[i].kind != K_UI) return 1;
+    return 0;
+}
+
 static void apply(void)
 {
-    int i, r, s, changed = 0;
-    char *want;
+    int i, r, s, p, changed = 0;
+    char *want, *chosen;
     if (!s_nitem || !(want = (char *)calloc((size_t)s_nitem, 1))) return;
-    for (i = 0; i < s_nitem; i++) want[i] = s_item[i].kind == K_UI;
+    /* chosen[pkg * (N_RIDERS + 1) + rider]: the package is chosen for one of the
+     * rider's outfits or boards; [.. + N_RIDERS]: for anyone's. */
+    if (!(chosen = (char *)calloc((size_t)(s_npkg + 1) * (N_RIDERS + 1), 1))) { free(want); return; }
     for (r = 0; r < N_RIDERS; r++) {
-        for (s = 0; s < N_OUTFITS; s++)
-            want_slot(want, s_override == &s_skin[r][s] ? s_override_pkg : s_skin[r][s], K_SKIN, r, s);
-        for (s = 0; s < N_BOARDS; s++)
-            want_slot(want, s_override == &s_board[r][s] ? s_override_pkg : s_board[r][s], K_BOARD, r, s);
+        for (s = 0; s < N_OUTFITS; s++) {
+            p = s_override == &s_skin[r][s] ? s_override_pkg : s_skin[r][s];
+            want_slot(want, p, K_SKIN, r, s);
+            if (p >= 0 && p < s_npkg) chosen[p * (N_RIDERS + 1) + r] = chosen[p * (N_RIDERS + 1) + N_RIDERS] = 1;
+        }
+        for (s = 0; s < N_BOARDS; s++) {
+            p = s_override == &s_board[r][s] ? s_override_pkg : s_board[r][s];
+            want_slot(want, p, K_BOARD, r, s);
+            if (p >= 0 && p < s_npkg) chosen[p * (N_RIDERS + 1) + r] = chosen[p * (N_RIDERS + 1) + N_RIDERS] = 1;
+        }
     }
+    /* UI pictures: always, unless their package has outfits or boards too
+     * (a character's banner in the menus): then while one of them is chosen,
+     * for the item's "rider" if it names one (that rider's banner), else for
+     * anyone. */
+    for (i = 0; i < s_nitem; i++)
+        if (s_item[i].kind == K_UI) {
+            int r = s_item[i].rider >= 0 && s_item[i].rider < N_RIDERS ? s_item[i].rider : N_RIDERS;
+            want[i] = !pkg_has_slots(s_item[i].pkg) || chosen[s_item[i].pkg * (N_RIDERS + 1) + r];
+        }
+    free(chosen);
     for (i = 0; i < s_nitem; i++) {
         if (want[i] == s_item[i].active) continue;
         if (want[i]) activate(i);
