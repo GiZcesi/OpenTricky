@@ -100,6 +100,10 @@ typedef struct { uint8_t x, y, w, h, button, trim_r; } Slot;   /* trim_r: texels
 static const Slot k_fe1[] = {                 /* menus */
     { 5, 230, 20, 23, B_Y, 0 }, { 31, 230, 20, 23, B_X, 0 }, { 56, 230, 19, 23, B_A, 0 }, { 80, 230, 20, 23, B_B, 0 },
     { 220, 33, 14, 18, B_WHITE, 0 }, { 221, 52, 14, 18, B_BLACK, 0 }, { 236, 32, 18, 14, B_BACK, 0 }, { 237, 51, 18, 14, B_START, 0 },
+    /* the left stick: menu shape 72 (UV 96.5,177.5 - 131.5,212.5), the
+     * "custom maps" prompt of Select Venue (port/src/custommaps.c): drawn
+     * with the R3 picture (CM_R3) in every style, see g_cm_r3 */
+    { 97, 178, 35, 35, B_LSTICK, 0 },
 };
 static const Slot k_hud1[] = {                /* race HUD and trick HUD (same layout) */
     { 5, 230, 20, 23, B_Y, 0 }, { 31, 230, 20, 23, B_X, 0 }, { 56, 230, 19, 23, B_A, 0 }, { 80, 230, 20, 23, B_B, 0 },
@@ -455,6 +459,52 @@ static const char *cfg_res(void)
     }
 }
 static Img g_cfg;
+static Img g_cm_r3;     /* the custom map prompt's R3 (k_fe1's stick slot), every style */
+
+/* The custom maps list (port/src/custommaps.c): its pictures, stretched into
+ * empty rectangles of the menus' atlas ("xbox" page of fe_1.xsh: no texel
+ * within 2 of them in the disc's picture, none in the Configure Controller
+ * pad's corner or a glyph's rectangle). custommaps.c draws them with these
+ * same rectangles (CM_UV_*): keep the two in step. In texels at 1x. */
+typedef struct { const char *res; int x, y, w, h; } CmPic;
+static const CmPic k_cm_pic[] = {
+    { "CM_ARROW",        226, 130, 15, 15 },
+    { "CM_SCROLL_TRACK", 220,  73,  6, 20 },
+    { "CM_SCROLL_THUMB", 220,  96,  6, 10 },
+};
+#define N_CM_PIC (int)(sizeof k_cm_pic / sizeof k_cm_pic[0])
+static Img g_cm_pic[N_CM_PIC];
+
+/* im stretched over the rectangle (x, y, w, h) of dst (BGRA, pixels),
+ * bilinear with alpha-weighted colours; the rectangle is cleared first. */
+static void stretch(uint8_t *dst, int dw, const Img *im, int x, int y, int w, int h)
+{
+    int i, j, c, k;
+    for (j = 0; j < h; j++) memset(dst + ((size_t)(y + j) * dw + x) * 4, 0, (size_t)w * 4);
+    for (j = 0; j < h; j++)
+        for (i = 0; i < w; i++) {
+            float u = (i + 0.5f) * im->w / w - 0.5f, v = (j + 0.5f) * im->h / h - 0.5f, acc[4] = { 0, 0, 0, 0 };
+            int x0 = u < 0 ? 0 : (int)u, y0 = v < 0 ? 0 : (int)v;
+            float fx = u - x0 < 0 ? 0 : u - x0, fy = v - y0 < 0 ? 0 : v - y0;
+            uint8_t *p = dst + ((size_t)(y + j) * dw + x + i) * 4;
+            for (k = 0; k < 4; k++) {
+                int xx = x0 + (k & 1), yy = y0 + (k >> 1);
+                float wgt = ((k & 1) ? fx : 1 - fx) * ((k >> 1) ? fy : 1 - fy);
+                const uint8_t *q;
+                if (xx >= im->w) xx = im->w - 1;
+                if (yy >= im->h) yy = im->h - 1;
+                q = im->rgba + ((size_t)yy * im->w + xx) * 4;
+                for (c = 0; c < 3; c++) acc[c] += q[c] * (q[3] / 255.0f) * wgt;
+                acc[3] += q[3] * wgt;
+            }
+            if (acc[3] < 0.5f) continue;
+            for (c = 0; c < 3; c++) {
+                float cv = acc[c] / (acc[3] / 255.0f);
+                p[2 - c] = (uint8_t)(cv > 255 ? 255 : cv + 0.5f);
+            }
+            p[3] = (uint8_t)(acc[3] > 254.5f ? 255 : acc[3] + 0.5f);
+        }
+}
 
 static int pad_smooth(void);
 static void smooth(Img *im);
@@ -464,6 +514,11 @@ static void load_icons(void)
     int b, pad = g_mode == MODE_PS ? 1 : 0;
     g_icons_loaded = 1;
     if (g_mode == MODE_DEBUG) return;
+    if (!load_res("CM_R3", &g_cm_r3))
+        fprintf(stderr, "[BTNICONS] picture CM_R3 missing: the custom maps prompt keeps the stick\n");
+    for (b = 0; b < N_CM_PIC; b++)
+        if (!load_res(k_cm_pic[b].res, &g_cm_pic[b]))
+            fprintf(stderr, "[BTNICONS] picture %s missing: the custom maps list draws without it\n", k_cm_pic[b].res);
     if (cfg_res()) {
         if (!load_res(cfg_res(), &g_cfg) || g_cfg.w != CFG_W * SCALE || g_cfg.h != CFG_H * SCALE) {
             fprintf(stderr, "[BTNICONS] picture %s missing or not %dx%d: Configure Controller keeps the Duke\n",
@@ -981,6 +1036,12 @@ static IDirect3DTexture8 *compose(const Atlas *a, const uint8_t *src, uint32_t w
             draw_number(pix, (int)W, s, sl->x * sc, sl->y * sc, sl->w * sc, sl->h * sc);
             continue;
         }
+        if (a->slots == k_fe1 && sl->button == B_LSTICK && g_cm_r3.rgba) {   /* custom maps: R3 */
+            fill(pix, (int)W, x0, y0, cw, ch, 0x00000000u);
+            draw_icon(pix, (int)W, &g_cm_r3, sl->x * sc, sl->y * sc, sl->w * sc, sl->h * sc,
+                      -1.0f, 0.0f, 0, 1.0f, 1.0f);
+            continue;
+        }
         if (g_mode == MODE_PS2) {                            /* cleared here, drawn below */
             const Ps2Uv *u = ps2_uv(a, sl->button);
             if (!ps2_icon(a->set, sl->button)) continue;     /* picture missing: keep the glyph */
@@ -1022,7 +1083,7 @@ static IDirect3DTexture8 *compose(const Atlas *a, const uint8_t *src, uint32_t w
         const Slot *sl = &a->slots[s];
         const Img *im = ps2_icon(a->set, sl->button);
         const Ps2Uv *u = ps2_uv(a, sl->button);
-        if (!im) continue;
+        if (!im || (a->slots == k_fe1 && sl->button == B_LSTICK && g_cm_r3.rgba)) continue;
         if (u) {
             int fx0 = (int)((u->u0 + u->cut_l) * sc), fx1 = (int)((u->u1 - u->cut_r) * sc);
             int fy0 = (int)(u->v0 * sc), fy1 = (int)(u->v1 * sc);
@@ -1034,6 +1095,10 @@ static IDirect3DTexture8 *compose(const Atlas *a, const uint8_t *src, uint32_t w
                      (sl->w - 2 * in - sl->trim_r) * sc, (sl->h - 2 * in) * sc, 0);
         }
     }
+    for (s = 0; a->slots == k_fe1 && g_mode != MODE_DEBUG && s < N_CM_PIC; s++)   /* custom maps list */
+        if (g_cm_pic[s].rgba)
+            stretch(pix, (int)W, &g_cm_pic[s], k_cm_pic[s].x * sc, k_cm_pic[s].y * sc,
+                    k_cm_pic[s].w * sc, k_cm_pic[s].h * sc);
     t1 = now_ms(); st->glyphs = t1 - t; t = t1;
     bits[0] = pix;
     for (i = 1; i < levels; i++) {

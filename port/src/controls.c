@@ -121,7 +121,7 @@ void controls_defaults(ControlMap *m)
     static const BYTE keys[CTL_COUNT] = {
         [CTL_A] = VK_SPACE, [CTL_B] = VK_ESCAPE, [CTL_X] = 'C', [CTL_Y] = 'V',
         [CTL_BLACK] = 'R', [CTL_WHITE] = 'F', [CTL_LT] = 'Q', [CTL_RT] = 'E',
-        [CTL_START] = VK_RETURN, [CTL_BACK] = VK_TAB, [CTL_L3] = 'X',
+        [CTL_START] = VK_RETURN, [CTL_BACK] = VK_TAB, [CTL_L3] = 'X', [CTL_R3] = 'M', /* M: custom maps */
         [CTL_DUP] = VK_UP, [CTL_DDOWN] = VK_DOWN, [CTL_DLEFT] = VK_LEFT, [CTL_DRIGHT] = VK_RIGHT,
         [CTL_LS_UP] = VK_UP, [CTL_LS_DOWN] = VK_DOWN, [CTL_LS_LEFT] = VK_LEFT, [CTL_LS_RIGHT] = VK_RIGHT,
     };
