@@ -114,8 +114,10 @@ when the game closes.
 
 Any controller the Switch knows: Joy-Cons in the rails or a pair held together, a Pro Controller, or a
 single Joy-Con held sideways. They act as Xbox pads through SDL: ZL and ZR are the triggers, **+** is Start and
-**−** is Back, and the face buttons follow SDL's Switch layout. The bindings are the ones in `settings.ini`, as on
-Windows, and can be changed there.
+**−** is Back, and the face buttons use Nintendo's labels, so **A** (right) confirms and jumps, **B** (bottom)
+cancels, **X** (top) boosts and tweaks, and **Y** (left) reverses the camera. The game's prompts are drawn
+Xbox-style, with the same button names. The bindings are the ones in `settings.ini`, as on Windows, and can be
+changed there.
 
 **Two players.** Player 2 is whichever controller the console counts as player 2. Hold **−** and press **+**
 on any controller to open the console's Controllers screen and choose who is player 1 and 2 (for example a
@@ -126,8 +128,9 @@ second controller is set up the game sees one pad.
 ## Rendering
 
 Two renderers can be built. **Vulkan** (through the community's Mesa NVK builds for the Switch, as flatout2-sw / fo2x
-uses) is the one tested on a console, at about 60 fps in races. **OpenGL** (Mesa's Nouveau driver, devkitPro's
-switch-mesa) is what you get without `VULKAN=1`. SMAA, soft shadows and smoother legs start off on both.
+uses) is the one that ran at about 60 fps in races in the 0.1.3 fork; the 0.1.6 merge has not had its hardware
+run yet. **OpenGL** (Mesa's Nouveau driver, devkitPro's switch-mesa) is what you get without `VULKAN=1`. SMAA,
+soft shadows and smoother legs start off on both.
 
 This fork is based on **OpenTricky 0.1.6** and carries its game-side changes (frame clock, rider LOD, weather,
 shadow vertex buffers, the 0.1.5 directory-enumeration fix and the save-create fix). The 0.1.6 renderer features
