@@ -13,9 +13,9 @@
 #
 # VULKAN=1 builds the Vulkan renderer (NVK, as flatout2-sw / fo2x) instead of
 # OpenGL, in port/build-switch-vk/. It needs two install prefixes:
-#   NVK_SDK      mesa-switch built with NVK (include/vulkan, lib/libvulkan.a): the
-#                portlibs/switch folder of the "mesa-switch-nvk-sdk" download
-#                from this repository's "Mesa NVK SDK" GitHub Actions run
+#   NVK_SDK      mesa-switch built with NVK (include/vulkan, lib/libvulkan.a), or
+#                the portlibs/switch folder of the OpenTrickyNX "mesa-switch-nvk-sdk"
+#                download
 #   GLSLANG_DIR  glslang built for the Switch (port/tools/build_glslang_switch.sh;
 #                built into build/glslang-switch on first use when not set)
 #

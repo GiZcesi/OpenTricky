@@ -143,7 +143,7 @@ before enabling them; do not expect the 0.1.6 D3D11 performance work on the Swit
 VULKAN=1 NVK_SDK=/path/to/portlibs/switch ./build_switch.sh "path/to/SSX Tricky (USA).iso"
 ```
 
-On Windows, in PowerShell in the OpenTrickyNX folder:
+On Windows, in PowerShell in the OpenTricky folder:
 
 ```powershell
 $env:VULKAN = "1"
@@ -152,7 +152,7 @@ $env:NVK_SDK = "C:\path\to\portlibs\switch"
 ```
 
 The first Vulkan build also compiles glslang for the Switch into `build/glslang-switch/` (or set `GLSLANG_DIR` to
-one you built). `NVK_SDK` is an install of mesa-switch built with NVK (`include/vulkan/`, `lib/libvulkan.a`): download the `mesa-switch-nvk-sdk` artifact of this repository's latest "Mesa NVK SDK" run on GitHub (Actions tab), unzip it, and use its `portlibs/switch` folder. The build goes
+one you built). `NVK_SDK` is an install of mesa-switch built with NVK (`include/vulkan/`, `lib/libvulkan.a`): build [danfromtico/mesa-switch](https://github.com/danfromtico/mesa-switch) with its NVK config, or use the `mesa-switch-nvk-sdk` download from the OpenTrickyNX project, unzip it, and use its `portlibs/switch` folder. The build goes
 to `port/build-switch-vk/`. Shaders are compiled on the console the first time they are needed; the driver keeps
 the compiled pipelines in `vk_pipeline.cache` beside the `.nro`, so the first race of each kind stutters and later
 ones do not. SMAA, soft shadows and the post chain are not in the Vulkan renderer.
