@@ -289,7 +289,7 @@ static DWORD WINAPI prof_main(LPVOID arg)
             t->cpu1 = thread_cpu(t->h);
             cpu = (double)(t->cpu1 - t->cpu0) / 1e7 / wall * 100.0;
             if (!t->samples) {
-            fprintf(stderr, "[PROFILE] thread %d (core %d): no samples (%u empty, %u refused)\n", i, t->core, t->zero, t->lost);
+            fprintf(stderr, "[PROFILE] thread %d: no samples\n", i);
             continue;
         }
             if (cpu < 2.0 && !s_all) continue;             /* idle threads, unless ,all */
