@@ -1,4 +1,5 @@
 #include <switch.h>
+#include <stdio.h>
 #include <string.h>
 #include <fcntl.h>
 #include <unistd.h>
@@ -6,11 +7,11 @@
 #include <sys/stat.h>
 
 // OpenTricky: this loader is the home-menu entry of the game. It starts
-// SSX Tricky.nro from the NSP's program RomFS (or the SD-card override) and
-// closes when the game returns, instead of falling back to hbmenu. argv[0] is
-// quoted for the space in the name.
-#define DEFAULT_NRO "loaderromfs:/SSX Tricky.nro"
-#define DEFAULT_ARGV "\"" DEFAULT_NRO "\""
+// SSX Tricky.nro from the SD card, or from the NSP's program RomFS when the
+// NSP carries it, and closes when the game returns, instead of falling back
+// to hbmenu. argv[0] is quoted for the space in the name.
+#define DEFAULT_NRO "sdmc:/switch/opentricky/SSX Tricky.nro"
+#define ROMFS_NRO   "loaderromfs:/SSX Tricky.nro"
 static bool g_gameLoaded = 0;
 
 const char g_noticeText[] =
@@ -116,13 +117,10 @@ void __appInit(void)
      * program RomFS. Mount it under a dedicated name: the NRO's own
      * romfsInit() later mounts its embedded res/ as "romfs". Keep this mount
      * and sdmc: alive across the NRO jump. */
-    rc = romfsMountFromCurrentProcess("loaderromfs");
-    if (R_FAILED(rc))
-        diagAbortWithResult(MAKERESULT(Module_HomebrewLoader, 8));
-
-    rc = fsdevMountSdmc();
-    if (R_FAILED(rc))
-        diagAbortWithResult(MAKERESULT(Module_HomebrewLoader, 9));
+    /* Both are optional: an SD-card forwarder has no NRO in RomFS, and an
+     * NSP may already have sdmc:. */
+    romfsMountFromCurrentProcess("loaderromfs");
+    fsdevMountSdmc();
     mkdir("sdmc:/switch/opentricky", 0755);
     setenv("OT_WRITABLE_ROOT", "sdmc:/switch/opentricky", 1);
     setenv("OT_ASSET_ROOT", "loaderromfs:/", 1);
@@ -376,10 +374,15 @@ void loadNro(void)
 
     if (g_nextNroPath[0] == '\0')
     {
+        const char *nro = DEFAULT_NRO;
         if (g_gameLoaded)
             svcExitProcess();
-        memcpy(g_nextNroPath, DEFAULT_NRO, sizeof(DEFAULT_NRO));
-        memcpy(g_nextArgv,    DEFAULT_ARGV, sizeof(DEFAULT_ARGV));
+        /* A self-contained NSP has the NRO in its program RomFS; the SD-card
+         * copy still wins when it is there (the fast iteration loop). */
+        if (access(DEFAULT_NRO, F_OK) != 0 && access(ROMFS_NRO, F_OK) == 0)
+            nro = ROMFS_NRO;
+        snprintf(g_nextNroPath, sizeof g_nextNroPath, "%s", nro);
+        snprintf(g_nextArgv, sizeof g_nextArgv, "\"%s\"", nro);
     }
     g_gameLoaded = 1;
 
