@@ -31,8 +31,19 @@ xboxrecomp_output/
 
 # Builds, packages, runs, logs, captures
 build/
+port/build-*/
 dist/
 build-launcher/
+build-switch/
+build-linux/
+*.nro
+*.nsp
+port/switch/forwarder/*.nso
+port/switch/forwarder/*.npdm
+port/switch/forwarder/*.elf
+port/switch/forwarder/*.nsp
+*.nacp
+*.elf
 *.exe
 *.dll
 *.pdb
@@ -65,6 +76,10 @@ Thumbs.db
 *.pem
 *.key
 
+# Switch keys and installable packages: made with your own console keys
+*.keys
+*.nsp
+*.nca
 # The HD HUD files the release ships beside the game: never in git.
 hd-hud/
 *.dds

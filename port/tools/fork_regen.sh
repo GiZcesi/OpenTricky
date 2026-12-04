@@ -156,6 +156,8 @@ PASSES=(
   "fork_ringget|$PY \"$FORK/fix_ringget.py\" \"$GEN\""
   "fork_widetemp|$PY \"$FORK/fix_widetemp.py\" \"$GEN\""
   "fork_pushorder|$PY \"$FORK/fix_pushorder.py\" \"$GEN\""
+  # NX: last, after every pass that rewrites stack accesses.
+  "fork_stack_access|$PY \"$FORK/fix_stack_access.py\" \"$GEN\""
 )
 i=0
 for p in "${PASSES[@]}"; do

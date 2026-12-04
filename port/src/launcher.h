@@ -13,9 +13,22 @@
 
 #include <windows.h>
 #include <stdint.h>
+#include <string.h>
+#include <wchar.h>
 
 #include "controls.h"
 
+/* The last '\' or '/' of a path (Linux and the Switch use '/'), or NULL. */
+static inline char *path_last_sep(char *p)
+{
+    char *a = strrchr(p, '\\'), *b = strrchr(p, '/');
+    return a > b ? a : b;
+}
+static inline WCHAR *path_last_sep_w(WCHAR *p)
+{
+    WCHAR *a = wcsrchr(p, L'\\'), *b = wcsrchr(p, L'/');
+    return a > b ? a : b;
+}
 /* HdTextures (settings.c k_hd_textures order): off, on (the pack, but the race HUD: HdHud). */
 enum { LAUNCHER_HD_OFF, LAUNCHER_HD_ON };
 
