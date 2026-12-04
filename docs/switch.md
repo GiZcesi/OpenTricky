@@ -80,6 +80,13 @@ about 9 GiB free. The game's writes go to `sdmc:/switch/opentricky/` (log, setti
 read-only. Use the NRO first if the NSP does not start: an NRO with the data in its embedded RomFS isolates
 runtime failures from install/metadata failures.
 
+For a Vulkan NSP, point it at the Vulkan build's ELF and resources:
+
+```bash
+ELF=port/build-switch-vk/ssx_tricky.elf RES=port/build-switch-vk/romfs/res \
+  ./build_switch_nsp_full.sh path/to/prod.keys path/to/cover.png path/to/game
+```
+
 ## Files on the SD card
 
 All in `sdmc:/switch/opentricky/`:
