@@ -38,6 +38,7 @@
 #include "hud_anchor.h"
 #include "fullfade.h"
 #include "ps2legend.h"
+#include "custommaps.h"
 #include "ctlscheme.h"
 #include "strmwalk.h"
 #include "chantfix.h"
@@ -237,6 +238,13 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
      * check's minimum wait cut (see ps2legend.h). */
     {
         recomp_func_t fn = ps2legend_lookup(xbox_va);
+        if (fn) return fn;
+    }
+
+    /* Custom maps on Select Venue (see custommaps.h); nothing without a
+     * map package. */
+    {
+        recomp_func_t fn = custommaps_lookup(xbox_va);
         if (fn) return fn;
     }
 

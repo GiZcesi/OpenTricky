@@ -59,7 +59,7 @@ REL=OFF; [ "${OT_RELEASE:-0}" = "1" ] && REL=ON
 if [ ! -f port/build/CMakeCache.txt ]; then
     cmake -S port -B port/build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_C_FLAGS_RELEASE="-O3 -g -DNDEBUG" \
-        -DCMAKE_C_FLAGS="-Wno-error=int-conversion -ffile-prefix-map=$WROOT/=" -DOT_RELEASE=$REL
+        -DCMAKE_C_FLAGS="-Wno-error=int-conversion -ffile-prefix-map=\"$WROOT/=\"" -DOT_RELEASE=$REL
 else
     cmake -S port -B port/build -DOT_RELEASE=$REL >/dev/null
 fi
@@ -67,12 +67,22 @@ cmake --build port/build -j "$(nproc)"
 
 echo "== [4/5] compiling the launcher, OpenTricky.exe (about 2 minutes the first time)"
 # Its libraries (SDL3, FreeType, RmlUi) are built from port/third_party.
+
+# The path map is quoted the same way as the game's (step 3): a folder name
+# with spaces then reaches GCC as one argument. A backslash-escaped space does
+# not survive the MinGW Makefiles generator ("invalid argument ... to
+# -ffile-prefix-map"), so a cache left by such a run is configured afresh.
+LMAP="-ffile-prefix-map=\"$WROOT/=\""
+if [ -f port/build-launcher/CMakeCache.txt ] && grep -q 'prefix-map=[^"]*\\ ' port/build-launcher/CMakeCache.txt; then
+    rm -rf port/build-launcher
+fi
 if [ ! -f port/build-launcher/CMakeCache.txt ]; then
     cmake -S port/launcher/app -B port/build-launcher -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release \
-        -DCMAKE_C_FLAGS="-ffile-prefix-map=$WROOT/=" -DCMAKE_CXX_FLAGS="-ffile-prefix-map=$WROOT/=" -DOT_RELEASE=$REL
+        -DCMAKE_C_FLAGS="$LMAP" -DCMAKE_CXX_FLAGS="$LMAP" -DOT_RELEASE=$REL
 else
     cmake -S port/launcher/app -B port/build-launcher -DOT_RELEASE=$REL >/dev/null
 fi
+
 cmake --build port/build-launcher -j "$(nproc)"
 
 echo "== [5/5] dist/OpenTricky"

@@ -43,6 +43,19 @@ MANIFEST="$ROOT/build/fork_regen_manifest.txt"
 
 if [ "$ONLY" = 0 ]; then
 
+# The translation [1] reads only the XBE, the seed lists and the translator
+# (xboxrecomp/tools): when none of them changed since the last run, its output
+# (build/gen_fresh, kept) is used again -- about 3 minutes saved. OT_REGEN=1
+# translates anyway.
+STAMP="$ROOT/build/fork_regen_inputs.sha1"
+INPUTS="$( { sha1sum "$ROOT/game_files/default.xbe" "$ROOT/port/src/seeds.json" "$FORK/extra_seeds.txt";
+             find "$ROOT/xboxrecomp/tools" -name '*.py' -print0 | sort -z | xargs -0 sha1sum; } \
+           | sed 's|  .*/|  |' | sha1sum | cut -d' ' -f1 )"
+if [ "${OT_REGEN:-0}" != "1" ] && [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "$INPUTS" ] \
+   && [ -f "$FRESH/recomp_dispatch.c" ]; then
+echo "== [1] regen: inputs unchanged, the last translation is used again (OT_REGEN=1 to redo it)"
+else
+rm -f "$STAMP"
 echo "== [1] regen"
 # Same four steps as port/tools/regen.sh, with one difference: the seed list is
 # port/src/seeds.json plus port/tools/fork/extra_seeds.txt (one address per line,
@@ -80,6 +93,8 @@ EOF
 ) > "$ROOT/build/fork_regen_regen.log" 2>&1 \
     || { tail -20 "$ROOT/build/fork_regen_regen.log"; exit 1; }
 grep -E "functions \(|unresolved call targets" "$ROOT/build/fork_regen_regen.log" | head -5 | sed 's/^/   /' || true
+echo "$INPUTS" > "$STAMP"
+fi
 
 echo "== [2] copy into gen/"
 if [ -d "$GEN" ]; then rm -rf "$ROOT/build/gen.prev"; mv "$GEN" "$ROOT/build/gen.prev"; fi
@@ -187,5 +202,17 @@ if [ "$ONLY" = 0 ] && [ "$UPTO" -ge "${#PASSES[@]}" ] && [ -z "$SKIP" ]; then
     echo "guard deadflags: $(head -1 "$ROOT/build/fork_regen_deadflags.log")" >> "$MANIFEST"
 else
     echo "   (guard [4b] not run: partial regen)"
+fi
+# Files the same as the previous run's keep its time stamp, so the compiler
+# only rebuilds the gen/ files that really changed (a file whose bytes are
+# unchanged is not compiled again).
+if [ -d "$ROOT/build/gen.prev" ]; then
+    kept=0
+    for f in "$GEN"/*.c "$GEN"/*.h; do
+        [ -f "$f" ] || continue
+        o="$ROOT/build/gen.prev/$(basename "$f")"
+        if [ -f "$o" ] && cmp -s "$f" "$o"; then touch -r "$o" "$f"; kept=$((kept + 1)); fi
+    done
+    echo "   $kept gen/ files unchanged since the last build (not compiled again)"
 fi
 echo "done: $GEN"
