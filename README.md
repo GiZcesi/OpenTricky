@@ -124,6 +124,8 @@ No other tool is needed. [docs/building.md](docs/building.md) has the details.
 | [RmlUi](https://github.com/mikke89/RmlUi), [SDL](https://www.libsdl.org/), [FreeType](https://freetype.org/) | The launcher's interface, window and input, and text (MIT, zlib, FreeType License). |
 | [Capstone](https://www.capstone-engine.org/), [Ghidra](https://ghidra-sre.org/) | Disassembly and reverse engineering. |
 | **GiZcesi** | OpenTricky: direction, testing and playing. |
+| [**SlawSimulation**](https://github.com/SlawSimulation) | Custom map support: led and designed the custom map selector from scratch with its art, created and tested the first custom map (SLAW-Tracked) from Slopesmith and tested every build. |
+| [**swax**](https://github.com/swax) | [Slopesmith](https://github.com/swax/OpenSlope), the map editor custom maps are made with, and Snowknife and [SSX-Library](https://github.com/swax/SSX-Library), whose course building the map converter is ported from. |
 
 See [CONTRIBUTORS.md](CONTRIBUTORS.md).
 

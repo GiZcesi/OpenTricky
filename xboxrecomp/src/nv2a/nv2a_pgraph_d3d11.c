@@ -31,6 +31,7 @@ extern int d3d8_pump_alt_off(void);     /* XBOX_FIX_PUMP_ALT frame */
 #include "nv2a_psh.h"
 #include "nv2a_hdtex.h"
 #include "nv2a_btnicons.h"
+#include "nv2a_cmtex.h"
 #include "../d3d/d3d8_shprewarm.h"
 #include "../d3d/d3d8_pumpflags.h"
 extern IDirect3DDevice8 *xbox_GetD3DDevice(void);
@@ -2231,6 +2232,18 @@ static IDirect3DTexture8 *tex_upload_impl(IDirect3DDevice8 *dev, int stage)
          * Linear images (render targets, video frames) never. */
         HdJob *job = NULL;
         int gate = -1;
+        int cm = 0;
+        {   /* Custom map pictures (nv2a_cmtex.h): a tagged texture, or the
+             * venue screen's video while a custom map is chosen, shows the
+             * host's picture; nothing else is looked up for it. */
+            uint32_t n0 = tex_level_bytes(color, w, h, 0);
+            IDirect3DTexture8 *pic = cmtex_lookup(offset, va_ptr(offset, n0 < 64 ? n0 : 64), n0 < 64 ? n0 : 64, w, h);
+            if (pic) {
+                tex->lpVtbl->Release(tex);
+                tex = pic;
+                cm = 1;
+            }
+        }
         if (fresh) {
             hd_alt_keep(tex);                /* not cached: the reference frame */
             hd_alt_memo_put(offset, fmt, sig, tex);
@@ -2238,7 +2251,7 @@ static IDirect3DTexture8 *tex_upload_impl(IDirect3DDevice8 *dev, int stage)
             /* Button icons (XBOX_BUTTON_ICONS): a button atlas is swapped at
              * once for its composed copy; nothing else is looked up for it. */
             IDirect3DTexture8 *icons = NULL;
-            if (!linear && btnicons_on()) {
+            if (!cm && !linear && btnicons_on()) {
                 uint32_t n0 = tex_level_bytes(color, w, h, 0);
                 icons = btnicons_compose(va_ptr(offset, n0), n0, w, h, color, dec);
                 if (icons) {
@@ -2246,7 +2259,7 @@ static IDirect3DTexture8 *tex_upload_impl(IDirect3DDevice8 *dev, int stage)
                     tex = icons;
                 }
             }
-            if (!icons && !linear && hdtex_on()) {
+            if (!cm && !icons && !linear && hdtex_on()) {
                 uint32_t n0 = tex_level_bytes(color, w, h, 0);
                 job = hdtex_request(va_ptr(offset, n0), n0, w, h, levels, &gate);
             }
