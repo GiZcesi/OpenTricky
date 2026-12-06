@@ -1,5 +1,6 @@
-/* customtextures -- texture mods made with tools/customtextures (the texture
- * tool): mods\skins, mods\boards and mods\ui beside the executable.
+/* customtextures -- texture mods made with the texture tool (OpenTricky
+ * Tools): mods\skins, mods\boards, mods\ui and mods\packs beside the
+ * executable. docs/custom-textures.md has the package format.
  *
  * A package is a folder mods\<skins|boards|ui|packs>\<package>\ with
  *   texture.json   title, author, description, version, and its items: each
@@ -7,7 +8,6 @@
  *                  board, the name to show for it), and per bank of the game
  *                  it changes ("target") its file here and the pictures it
  *                  replaces: their index and the keys of the game's pictures
- *                  (tools/customtextures/lib/package.py has the format)
  *   <bank>.xsh     the game's banks with the new pictures (DXT1/3/5, 32-bit)
  *   preview.png    (not used by the game)
  * A pack (all of a rider's boards, or outfits, boards and UI together) is one
