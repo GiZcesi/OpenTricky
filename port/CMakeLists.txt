@@ -318,6 +318,10 @@ if(SSX_BUILD_TESTS)
     if(WIN32)
         target_link_libraries(settings_test PRIVATE shell32 ole32 uuid)
     endif()
+    # The music packs of mods\music: pack.ini / pack.json, which songs play
+    #   musicpacks_test [<mods\music>]   (with a folder, also lists its packs)
+    add_executable(musicpacks_test tests/musicpacks_test.c src/musicpacks.c)
+    target_include_directories(musicpacks_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
     # Tick -> ns / us conversion of the APU and NV2A clocks (no overflow)
     add_executable(clock_test tests/clock_test.c)
     target_include_directories(clock_test PRIVATE
