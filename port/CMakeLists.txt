@@ -208,6 +208,10 @@ set(GAME_SOURCES
     src/ps2legend.c
     src/custommaps.c
     src/customtextures.c
+    src/custommusic.c
+    src/musicpacks.c
+    src/bink_audio.c
+    src/music_limiter.c
     src/extras_off.c
     src/fullfade.c
     src/hud_anchor.c

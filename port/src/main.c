@@ -50,6 +50,7 @@
 #include "kernel/xbox_xdvdfs.h"
 #include "kernel/xbox_file_hook.h"   /* xbox_file_set_override_dir */
 #include "custommaps.h"
+#include "custommusic.h"
 #include "customtextures.h"
 #include "launcher.h"
 #include "version.h"
@@ -1471,6 +1472,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         custommaps_init();
         /* mods\skins, mods\boards and mods\ui: texture mods (customtextures.h). */
         customtextures_init();
+        /* mods\music: music packs in place of the game's music (custommusic.h). */
+        custommusic_init();
     }
 
 

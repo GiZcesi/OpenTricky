@@ -80,6 +80,15 @@ void musicpacks_free(MusicLibrary *library);
 
 const char *musicpacks_format_name(MusicFormat format);
 
+/* Opens a file for reading by its UTF-8 path (on Windows through the wide
+ * API, so accented and non-Latin names work). NULL if it can't be opened. */
+#include <stdio.h>
+FILE *musicpacks_fopen(const char *path);
+
+/* The string value of "key" at the top level of a JSON object, malloc'd
+ * (UTF-8), or NULL if the text isn't JSON or has no such string. */
+char *musicpacks_json_string(const char *json_text, const char *key);
+
 #ifdef __cplusplus
 }
 #endif

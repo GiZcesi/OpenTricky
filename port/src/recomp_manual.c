@@ -39,6 +39,7 @@
 #include "fullfade.h"
 #include "ps2legend.h"
 #include "custommaps.h"
+#include "custommusic.h"
 #include "ctlscheme.h"
 #include "strmwalk.h"
 #include "chantfix.h"
@@ -245,6 +246,14 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
      * map package. */
     {
         recomp_func_t fn = custommaps_lookup(xbox_va);
+        if (fn) return fn;
+    }
+
+    /* Custom music (see custommusic.h): the audio.inf level reader, a direct
+     * call, always routed; the hook passes through unless a custom playlist
+     * is playing. */
+    {
+        recomp_func_t fn = custommusic_lookup(xbox_va);
         if (fn) return fn;
     }
 

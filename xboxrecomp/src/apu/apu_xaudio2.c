@@ -369,6 +369,8 @@ void xa2_shutdown(void)
 {
     if (!g_xa2_initialized) return;
 
+    xa2_music_close();          /* its voice belongs to the engine released below */
+
     if (g_xa2_source) {
         IXAudio2SourceVoice_Stop(g_xa2_source, 0, XAUDIO2_COMMIT_NOW);
         IXAudio2SourceVoice_FlushSourceBuffers(g_xa2_source);
@@ -543,6 +545,123 @@ int xa2_get_buffer_size(void)
     return XA2_BUF_SAMPLES;
 }
 
+/* ── The music voice (see apu_xaudio2.h) ──────────────────────────────
+ * One lock guards the voice against xa2_shutdown on the main thread while
+ * the music thread submits. SRWLOCK needs no set-up: zero is unlocked. */
+
+static SRWLOCK              g_music_lock = SRWLOCK_INIT;
+static IXAudio2SourceVoice *g_music_voice = NULL;
+static float                g_music_bufs[XA2_MUSIC_NUM_BUFS][XA2_MUSIC_BUF_FRAMES * 2];
+static int                  g_music_next_buf = 0;
+
+int xa2_music_open(int sample_rate)
+{
+    WAVEFORMATEX wfx = { 0 };
+    HRESULT hr;
+    int ok = 0;
+
+    if (sample_rate < 8000 || sample_rate > 48000) return 0;
+    AcquireSRWLockExclusive(&g_music_lock);
+    if (g_music_voice) {
+        ok = 1;                                   /* already open */
+    } else if (g_xa2_initialized && g_xa2) {
+        wfx.wFormatTag      = WAVE_FORMAT_IEEE_FLOAT;
+        wfx.nChannels       = 2;
+        wfx.nSamplesPerSec  = (DWORD)sample_rate;
+        wfx.wBitsPerSample  = 32;
+        wfx.nBlockAlign     = 2 * 4;
+        wfx.nAvgBytesPerSec = wfx.nSamplesPerSec * wfx.nBlockAlign;
+        /* a frequency ratio of 2 leaves room for 24 kHz songs moved up to the
+         * 48 kHz output later with SetSourceSampleRate */
+        hr = IXAudio2_CreateSourceVoice(g_xa2, &g_music_voice, &wfx, 0, 2.0f, NULL, NULL, NULL);
+        if (FAILED(hr)) {
+            fprintf(stderr, "[XA2] music voice: CreateSourceVoice failed: 0x%08lX\n", hr);
+            g_music_voice = NULL;
+        } else {
+            IXAudio2SourceVoice_Start(g_music_voice, 0, XAUDIO2_COMMIT_NOW);
+            g_music_next_buf = 0;
+            fprintf(stderr, "[XA2] music voice open (%d Hz stereo float)\n", sample_rate);
+            ok = 1;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_music_lock);
+    return ok;
+}
+
+int xa2_music_set_rate(int sample_rate)
+{
+    int ok = 0;
+    if (sample_rate < 8000 || sample_rate > 48000) return 0;
+    AcquireSRWLockExclusive(&g_music_lock);
+    if (g_music_voice)
+        ok = SUCCEEDED(g_music_voice->lpVtbl->SetSourceSampleRate(g_music_voice, (UINT32)sample_rate));
+    ReleaseSRWLockExclusive(&g_music_lock);
+    return ok;
+}
+
+int xa2_music_queued(void)
+{
+    XAUDIO2_VOICE_STATE state;
+    int queued = 0;
+    AcquireSRWLockExclusive(&g_music_lock);
+    if (g_music_voice) {
+        IXAudio2SourceVoice_GetState(g_music_voice, &state, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+        queued = (int)state.BuffersQueued;
+    }
+    ReleaseSRWLockExclusive(&g_music_lock);
+    return queued;
+}
+
+int xa2_music_submit(const float *stereo, int frames)
+{
+    XAUDIO2_VOICE_STATE state;
+    XAUDIO2_BUFFER buffer;
+    float *slot;
+    int ok = 0;
+
+    if (frames <= 0) return 1;
+    if (frames > XA2_MUSIC_BUF_FRAMES) frames = XA2_MUSIC_BUF_FRAMES;
+    AcquireSRWLockExclusive(&g_music_lock);
+    if (g_music_voice) {
+        IXAudio2SourceVoice_GetState(g_music_voice, &state, XAUDIO2_VOICE_NOSAMPLESPLAYED);
+        /* Buffers play in the order they are queued, so with fewer than all of
+         * them queued, the next one in the ring has finished playing. */
+        if ((int)state.BuffersQueued < XA2_MUSIC_NUM_BUFS) {
+            slot = g_music_bufs[g_music_next_buf];
+            memcpy(slot, stereo, (size_t)frames * 2 * sizeof(float));
+            memset(&buffer, 0, sizeof buffer);
+            buffer.AudioBytes = (UINT32)(frames * 2 * sizeof(float));
+            buffer.pAudioData = (const BYTE *)slot;
+            if (SUCCEEDED(IXAudio2SourceVoice_SubmitSourceBuffer(g_music_voice, &buffer, NULL))) {
+                g_music_next_buf = (g_music_next_buf + 1) % XA2_MUSIC_NUM_BUFS;
+                ok = 1;
+            }
+        }
+    }
+    ReleaseSRWLockExclusive(&g_music_lock);
+    return ok;
+}
+
+void xa2_music_flush(void)
+{
+    AcquireSRWLockExclusive(&g_music_lock);
+    if (g_music_voice) IXAudio2SourceVoice_FlushSourceBuffers(g_music_voice);
+    ReleaseSRWLockExclusive(&g_music_lock);
+}
+
+void xa2_music_close(void)
+{
+    AcquireSRWLockExclusive(&g_music_lock);
+    if (g_music_voice) {
+        IXAudio2SourceVoice_Stop(g_music_voice, 0, XAUDIO2_COMMIT_NOW);
+        IXAudio2SourceVoice_FlushSourceBuffers(g_music_voice);
+        g_music_voice->lpVtbl->DestroyVoice(g_music_voice);   /* waits for XAudio2 to let go */
+        g_music_voice = NULL;
+        fprintf(stderr, "[XA2] music voice closed\n");
+    }
+    ReleaseSRWLockExclusive(&g_music_lock);
+}
+
 #else /* !_WIN32 -- POSIX stubs (no audio output yet) */
 
 int  xa2_init(void)                                   { return 0; }
@@ -552,5 +671,11 @@ int  xa2_submit_samples(const int16_t *s, int n)      { (void)s; (void)n; return
 int  xa2_get_buffer_size(void)                        { return 0; }
 int  xa2_channels(void)                               { return 2; }
 int  xa2_target_queued(void)                          { return XA2_TARGET_QUEUED; }
+int  xa2_music_open(int r)                            { (void)r; return 0; }
+int  xa2_music_set_rate(int r)                        { (void)r; return 0; }
+int  xa2_music_queued(void)                           { return 0; }
+int  xa2_music_submit(const float *s, int n)          { (void)s; (void)n; return 0; }
+void xa2_music_flush(void)                            {}
+void xa2_music_close(void)                            {}
 
 #endif /* _WIN32 */

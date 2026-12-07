@@ -280,6 +280,24 @@ static void run_built_in_tests(void)
     musicpacks_free(&library);
 }
 
+/* The choices file's reader: one top-level string. */
+static void check_json_string(void)
+{
+    char *value;
+
+    value = musicpacks_json_string("{ \"playlist\": \"ssx_reboot_tracks\" }", "playlist");
+    CHECK(value && same(value, "ssx_reboot_tracks"));
+    free(value);
+
+    value = musicpacks_json_string("{ \"other\": 1, \"Playlist\": \"Mixed\" }", "playlist");   /* key: any case */
+    CHECK(value && same(value, "Mixed"));
+    free(value);
+
+    CHECK(musicpacks_json_string("{ \"playlist\": 3 }", "playlist") == NULL);   /* not a string */
+    CHECK(musicpacks_json_string("{ \"playlist\": ", "playlist") == NULL);      /* broken */
+    CHECK(musicpacks_json_string("", "playlist") == NULL);
+}
+
 /* ---- listing a real folder ------------------------------------------------ */
 
 static void list_packs(const char *folder)
@@ -306,6 +324,7 @@ static void list_packs(const char *folder)
 int main(int argc, char **argv)
 {
     run_built_in_tests();
+    check_json_string();
     printf("musicpacks_test: %s\n", g_failures ? "FAILED" : "all passed");
     if (argc > 1) list_packs(argv[1]);
     return g_failures != 0;

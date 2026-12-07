@@ -1159,6 +1159,26 @@ int musicpacks_scan(MusicLibrary *library, const char *root)
     return library->npacks;
 }
 
+FILE *musicpacks_fopen(const char *path)
+{
+    return open_for_reading(path);
+}
+
+char *musicpacks_json_string(const char *json_text, const char *key)
+{
+    JsonValue root;
+    const char *value;
+    char *copy = NULL;
+    if (!parse_json_value(json_text, &root, 0)) {
+        json_free(&root);
+        return NULL;
+    }
+    value = json_string_member(&root, key);
+    if (value) copy = copy_str(value);
+    json_free(&root);
+    return copy;
+}
+
 void musicpacks_free(MusicLibrary *library)
 {
     int i;
