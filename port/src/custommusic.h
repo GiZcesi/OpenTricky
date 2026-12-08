@@ -1,5 +1,5 @@
 /* custommusic -- plays the music packs of mods\music in place of the game's
- * own music, in the menus and in races. musicpacks.h has the pack format.
+ * own music in races. musicpacks.h has the pack format.
  *
  * Which music plays
  *   custom_music_choices.json, beside the saves (like custom_texture_choices.json):
@@ -10,15 +10,24 @@
  *   The Playlist Editor screen will write this file; until it exists it is
  *   written by hand.
  *
- * How the game's music is silenced
- *   The game reads its music levels from data\config\audio.inf with
- *   0x110AA0, once for the menus ([FELEVELSCALING]) and once at the start of
- *   each race ([IGLEVELSCALING] and the venue's section). Its results are
- *   floats at 0x1C1C58: SFX, MUSICLEVEL (0x1C1C5C), character speech,
- *   announcer, JUKEBOXLEVEL (0x1C1C68), UBERLEVEL, INTRODUCK. Right after the
- *   read, with a custom playlist on, MUSICLEVEL and JUKEBOXLEVEL are set to
- *   0: the game still runs its music, at no volume. Nothing on the disc
- *   changes, and "SSX Tricky" leaves the levels alone.
+ * Where it plays
+ *   In races only. The boot (intros included) and the menus keep the game's
+ *   own music, untouched; going back to the menus fades custom music out.
+ *
+ * When the game's music is silenced
+ *   In a race, the game's music plays as shipped through the course preview
+ *   and the tips. The race's state machine (0x2CE25..: PreRace, StartRace,
+ *   Countdown, Race, EndRace) says when the countdown starts: from there to
+ *   the finish, the game's music player is handed a volume of 0 whenever its
+ *   volume is set (0x11B150), and custom music plays. At the finish the
+ *   game's own music comes back. Nothing on the disc changes, and "SSX
+ *   Tricky" leaves everything alone.
+ *
+ * In the air
+ *   The game's music player has a scale (+0x10) that glides from 127 to about
+ *   16 while the rider is in the air. Custom music follows it with a
+ *   high-pass filter and a small dip (music_air.h): the bass goes, the
+ *   treble stays, as on the original.
  *
  * How loud custom music plays
  *   The game's audio manager (pointer at 0x1F82F4) works out its music
@@ -26,16 +35,20 @@
  *   at +0x3AAC) as  MUSICLEVEL x state factor (+0x3AC8) x music slider
  *   (+0x3B20). Custom music uses the same product with the MUSICLEVEL the
  *   game read, so the options' music volume, pausing and the rest work on it
- *   as they did on the original. Songs are turned down by the headroom
- *   (XBOX_MUSIC_HEADROOM, dB, default -3) and go through a peak limiter
- *   (music_limiter.h): Bink songs peak above full scale.
+ *   as they did on the original. Before that, every song is brought to one
+ *   loudness ("loudness" in the choice file or XBOX_MUSIC_LOUDNESS, LUFS,
+ *   default -27): a background thread
+ *   measures each song once at start-up (music_loudness.h). Packs are
+ *   mastered far louder than the game's music -- the SSX (2012) songs sit
+ *   near -8 LUFS -- and differ from song to song. A peak limiter
+ *   (music_limiter.h) catches what is left above full scale.
  *
  * Playing
- *   A thread of its own decodes the songs (bink_audio.h; .ogg / .mp3 / .flac
- *   / .wav are skipped for now) into the XAudio2 music voice
- *   (apu_xaudio2.h), next to the game's sound. Going between the menus and
- *   a race fades the song out and starts the next one. Songs play in the
- *   playlist's order, round and round.
+ *   A thread of its own decodes the songs (music_decoder.h: .bik .ogg .mp3
+ *   .flac .wav) into the XAudio2 music voice
+ *   (apu_xaudio2.h), next to the game's sound. Going back to the menus
+ *   fades the song out; the next race starts the next song. Songs play in
+ *   the playlist's order, round and round.
  *
  * The 0x110AA0 calls are direct calls: they reach the hook after the fork
  * pass port/tools/fork/fix_manual_hook_calls.py. With no pack installed,

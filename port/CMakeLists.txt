@@ -212,6 +212,10 @@ set(GAME_SOURCES
     src/musicpacks.c
     src/bink_audio.c
     src/music_limiter.c
+    src/music_loudness.c
+    src/music_air.c
+    src/music_decoder.c
+    src/music_decoder_libs.c
     src/extras_off.c
     src/fullfade.c
     src/hud_anchor.c
