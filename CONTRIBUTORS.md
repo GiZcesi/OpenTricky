@@ -5,6 +5,8 @@ OpenTricky continues [SSX Tricky PC](https://github.com/MatiasRiveraC/SSX-Tricky
 ## OpenTricky
 
 - **GiZcesi**: project lead of OpenTricky. Sets the goals (the original game first, then performance, then optional extras), decides what to fix and add, and tests every build on real PCs.
+- **[SlawSimulation](https://github.com/SlawSimulation)**: custom map support. Started and led it; designed the custom map list on Select Venue (the "custom maps" R3 prompt, the list screen with its arrows and slider, the map's title, description and author, the preview on the venue's screen) and drew its button, arrow and slider art; made the first custom map, SLAW-Tracked, in Slopesmith to be used with OpenTricky and used it to test the whole path from export to race; worked with swax on the map details Slopesmith exports (version, preview image); tested every build on real PCs and decided what to fix next.
+- **[swax](https://github.com/swax)**: [Slopesmith and Snowknife](https://github.com/swax/OpenSlope), the map editor and the course builder custom maps are made with (used by `tools/custommaps`, not included).
 - **Archy (GlitcherOG)** and the [SSX-Library](https://github.com/GlitcherOG/SSX-Library) contributors (Erickson400, swax, 8bitgentleman): their research on SSX file formats was a reference for understanding the game's code and data (no code from it is included).
 
 ## SSX Tricky PC
