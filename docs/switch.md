@@ -135,9 +135,9 @@ second controller is set up the game sees one pad.
 ## Rendering
 
 Two renderers can be built. **Vulkan** (through the community's Mesa NVK builds for the Switch, as flatout2-sw / fo2x
-uses) is the one that ran at about 60 fps in races in the 0.1.3 fork; the 0.1.6 merge has not had its hardware
-run yet. **OpenGL** (Mesa's Nouveau driver, devkitPro's switch-mesa) is what you get without `VULKAN=1`. SMAA,
-soft shadows and smoother legs start off on both.
+uses) is the one that ran at about 60 fps in races in the 0.1.3 fork. **OpenGL** (Mesa's Nouveau driver,
+devkitPro's switch-mesa) is what you get without `VULKAN=1`; the 0.1.6 merge was validated on a console with it.
+SMAA, soft shadows and smoother legs start off on both.
 
 This fork is based on **OpenTricky 0.1.6** and carries its game-side changes (frame clock, rider LOD, weather,
 shadow vertex buffers, the 0.1.5 directory-enumeration fix and the save-create fix). The 0.1.6 renderer features
