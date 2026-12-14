@@ -40,6 +40,7 @@
 #include "ps2legend.h"
 #include "custommaps.h"
 #include "custommusic.h"
+#include "jukeboxeditor.h"
 #include "ctlscheme.h"
 #include "strmwalk.h"
 #include "chantfix.h"
@@ -254,6 +255,13 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
      * is playing. */
     {
         recomp_func_t fn = custommusic_lookup(xbox_va);
+        if (fn) return fn;
+    }
+
+    /* The Jukebox Editor (see jukeboxeditor.h): the main menu's Options
+     * menu, all through its vtable. */
+    {
+        recomp_func_t fn = jukeboxeditor_lookup(xbox_va);
         if (fn) return fn;
     }
 

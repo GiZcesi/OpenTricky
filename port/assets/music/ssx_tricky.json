@@ -1,0 +1,28 @@
+{
+  "name": "SSX Tricky",
+  "author": "EA Sports BIG",
+  "description": "The game's own songs, as its jukebox plays them (data\\audio\\jukebox.big). Titles, artists and genres from https://racingsoundtracks.com/game/ssx-tricky. In the order of data\\config\\jukebox.inf. \"loudness\": each song's LUFS (its first 90 seconds, as custom music measures), so they are not measured from the disc at start-up.",
+  "tracks": [
+    { "file": "bassinvader",    "title": "Bass Invaders",                                       "artist": "John Morgan",              "genre": "Electronica", "loudness": -13.4 },
+    { "file": "itstricky",      "title": "It's Tricky (K-Rec Remix)",                           "artist": "Run-D.M.C.",               "genre": "Hip hop", "loudness": -11.9 },
+    { "file": "adamsrevenge",   "title": "Adam's Revenge",                                      "artist": "John Morgan",              "genre": "Electronica", "loudness": -13.3 },
+    { "file": "boardburner",    "title": "Board Burner",                                        "artist": "Mix Master Mike",          "genre": "Electronica", "loudness": -12.1 },
+    { "file": "smartbomb",      "title": "Smartbomb (Plump DJs Remix)",                         "artist": "BT",                       "genre": "Electronica", "loudness": -9.6 },
+    { "file": "shakemomma",     "title": "Shake What Yo' Mama Gave Ya",                         "artist": "Skeewiff",                 "genre": "Drum & bass", "loudness": -8.6 },
+    { "file": "songfordot",     "title": "Song For Dot",                                        "artist": "Space Raiders",            "genre": "Electronica", "loudness": -8.4 },
+    { "file": "kingofthebeats", "title": "King Of The Beats",                                   "artist": "Aphrodite",                "genre": "Drum & bass", "loudness": -12.8 },
+    { "file": "hiphopphenom",   "title": "One Hip Hop Phenomenon",                              "artist": "BT & Tsunami",             "genre": "Electronica", "loudness": -11.1 },
+    { "file": "slayboarder",    "title": "Slayboarder (SSX Theme) [SSX Tricky Mix]",            "artist": "Mix Master Mike & Rahzel", "genre": "Big beat", "loudness": -10.7 },
+    { "file": "moveit",         "title": "Move It With Your Mind",                              "artist": "Plump DJs",                "genre": "Breakbeat", "loudness": -12.1 },
+    { "file": "reality",        "title": "Reality Detached (SSX Tricky Mix)",                   "artist": "The Forth",                "genre": "Electronica", "loudness": -10.4 },
+    { "file": "peaktime",       "title": "Peaktime (John Morgan Remix)",                        "artist": "Rasmus",                   "genre": "Big beat", "loudness": -12.6 },
+    { "file": "ginandsin",      "title": "Gin and Sin",                                         "artist": "John Morgan",              "genre": "Funk", "loudness": -11.0 },
+    { "file": "topbomb",        "title": "Top Bomb",                                            "artist": "John Morgan",              "genre": "Big beat", "loudness": -12.3 },
+    { "file": "superwoman",     "title": "Superwoman (SSX Tricky Mix)",                         "artist": "Rasmus",                   "genre": "Electronica", "loudness": -11.6 },
+    { "file": "systemoverload", "title": "Hudia System Overload (The Download Is Complete Mix)", "artist": "DJ Huda",                 "genre": "Electronica", "loudness": -10.1 },
+    { "file": "downtime",       "title": "Downtime 2001",                                       "artist": "John Morgan",              "genre": "Electronica", "loudness": -11.0 },
+    { "file": "finsymphony",    "title": "Finished Symphony (SSX Tricky Mix)",                  "artist": "Hybrid",                   "genre": "Electronica", "loudness": -15.8 },
+    { "file": "bonecracker",    "title": "Bonecracker",                                         "artist": "Shocore",                  "genre": "Rock", "loudness": -12.2 },
+    { "file": "leader",         "title": "Leader",                                              "artist": "Bif Naked",                "genre": "Rock", "loudness": -7.7 }
+  ]
+}

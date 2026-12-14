@@ -30,6 +30,7 @@
 #include "music_limiter.h"
 #include "music_loudness.h"
 #include "music_air.h"
+#include "music_jukebox.h"
 
 void sub_00110AA0(void);   /* audio.inf level reader (thiscall, 3 arguments, ret 0xC) */
 void sub_000D2610(void);   /* the pause menu's sound options: the song row and the volumes */
@@ -38,6 +39,15 @@ void sub_0011B150(void);   /* hands the music player its volume (thiscall, no ar
 void sub_0011D230(void);   /* plays an item on a stream channel (thiscall, 4 arguments, ret 0x10) */
 void sub_0011D290(void);   /* a stream channel's status (thiscall, 1 argument, ret 4) */
 void sub_00115EE0(void);   /* the audio manager's update, once a frame (thiscall, 2 arguments, ret 8) */
+void sub_000DCF20(void);   /* builds the pause menu's sound options rows (thiscall, no arguments) */
+void sub_000C3110(void);   /* draws a text right-aligned (thiscall font: scale, x, y, text; ret 0x10) */
+void sub_000C2700(void);   /* draws a text (cdecl: font, scale, x, y, format, ...) */
+void sub_000C2B60(void);   /* measures a UTF-16 text (thiscall font: text, int box[4] or 0, scale); returns its width */
+void sub_000CA6F0(void);   /* a menu's buttons pressed this frame (thiscall: -1; ret 4) */
+void sub_000D06C0(void);   /* the pause menus' prompt / list box (cdecl, 12 arguments, below) */
+void sub_000D1F60(void);   /* draws the pause menu's sound options (thiscall, no arguments) */
+void sub_0010E920(void);   /* the menus' "accept" sound (thiscall audio manager) */
+uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment);   /* kernel: guest heap */
 void sub_0002CE53(void);   /* the race's state machine enters "Countdown" (state 3) */
 void sub_0002CE6A(void);   /* the race's state machine enters "Race" (state 4) */
 void sub_0002CE81(void);   /* the race's state machine enters "EndRace" (state 5) */
@@ -77,7 +87,8 @@ BOOL xbox_translate_path(const char *xbox_path, WCHAR *host_path_buf, DWORD buf_
  * music volume is applied. Modern releases sit near -8 LUFS; the game's
  * music is far quieter. "loudness" in custom_music_choices.json, or
  * XBOX_MUSIC_LOUDNESS, sets another value. */
-#define DEFAULT_LOUDNESS_LUFS -27.0f
+#define DEFAULT_LOUDNESS_LUFS -24.0f   /* a step above the game's own sounds */
+#define OLD_DEFAULT_LUFS      -27.0f   /* the default the Jukebox Editor once wrote: not a choice */
 #define MAX_BOOST_DB          6.0f     /* a very quiet song is turned up at most this much */
 #define UNMEASURED_LUFS       -8.0f    /* assumed until a song is measured: as loud as they come */
 #define LIMITER_CEILING      0.944f    /* -0.5 dBFS */
@@ -96,20 +107,52 @@ BOOL xbox_translate_path(const char *xbox_path, WCHAR *host_path_buf, DWORD buf_
 
 typedef enum { PLACE_NONE, PLACE_MENUS, PLACE_RACE } Place;
 
-static int            s_active;            /* a custom playlist is chosen and has songs */
+static volatile int   s_active;            /* a custom playlist is chosen and has songs */
 static MusicLibrary   s_library;
 static const MusicTrack **s_playlist;      /* the songs of the chosen playlist, in order */
+static int           *s_playlist_track;    /* ...each one's track number (below) */
 static int            s_playlist_count;
+static volatile LONG  s_playlist_generation; /* +1 each time the playlist is made again */
 static char           s_playlist_name[256];
 static float          s_loudness = DEFAULT_LOUDNESS_LUFS;   /* the target, LUFS */
+static int            s_loudness_chosen;      /* "loudness" was set in the choice file */
 static float          s_air_strength = 1.0f;  /* the air effect: 0 off, 1 as designed, up to 2 */
-static int            s_skip_on_restart;      /* "skip song on track restart" (off: the song carries on) */
-static volatile float *s_song_lufs;        /* per playlist song: its loudness, 0 until measured */
+static int            s_air_chosen;           /* "air_effect" was set in the choice file */
+static int            s_skip_on_restart;      /* "skip song on restart" (off: the song carries on) */
+static int            s_overlay_on = 1;       /* "song/artist overlay": "now playing" in races */
+static int            s_overlay_row_current;  /* the pause menu's "song/artist overlay" row is current */
+static volatile int   s_shuffle;              /* the playlist plays in a random order (the Jukebox Editor's Triangle) */
+
+/* The Jukebox Editor's pages: page 0 is "SSX Tricky", the game's own songs
+ * (from jukebox.big, described by the built-in ssx_tricky.json), page n the
+ * pack n - 1. Every page's songs are numbered page after page (a song's
+ * "track number"). The ticks are kept in custom_music_choices.json. */
+#define GAME_PAGE 0
+static MusicPack      s_game;              /* the game's own songs, as a pack */
+static int            s_npages;
+static const MusicPack **s_page;           /* by page */
+static int           *s_page_first;        /* by page: its first song's track number */
+static unsigned char *s_page_on;           /* by page: ticked (its ticked songs are in the playlist) */
+static const MusicTrack **s_tracks;        /* by track number */
+static int           *s_track_page;        /* by track number: its page */
+static int            s_ntracks;
+static unsigned char *s_track_on;          /* by track number: ticked */
+static volatile float *s_track_lufs;       /* by track number: its loudness, 0 until measured */
+static volatile unsigned char *s_track_measured;
+static int            s_loudness_started;  /* the loudness thread runs */
+static volatile LONG  s_player_running;    /* the player thread runs */
+static volatile LONG  s_preview = -1;      /* the Jukebox Editor's preview: a track number, -1 none */
+static int            s_preview_silenced;  /* the game's music is held at 0 for it (game thread) */
 
 static volatile Place s_place = PLACE_NONE;
 static volatile LONG  s_place_generation;  /* +1 at every menus / race start */
 static volatile LONG  s_song_step;         /* set by the pause menu: +1 next song, -1 previous */
+static volatile LONG  s_playlist_switched; /* the pause menu chose another playlist: the player moves to it */
+static int            s_jukebox_page = -1; /* the pause menu's "jukebox playlist": a page, or -1 for all of them */
+static CRITICAL_SECTION s_playlist_lock;   /* s_playlist and its count: the game thread and the player both read them */
 static volatile LONG  s_current_song = -1; /* the playlist song playing now (set by the player) */
+static volatile LONG  s_song_after = -1;   /* ...the one after it and the one before it, in the */
+static volatile LONG  s_song_before = -1;  /*    order they play (set by the player) */
 static volatile LONG  s_restarted;          /* the track was restarted: the player decides the song */
 static int            s_countdowns;         /* countdowns since this race was loaded (game thread) */
 static char          s_saved_names[SONG_SLOTS][SONG_NAME_SIZE];   /* the game's own row names */
@@ -225,129 +268,457 @@ static int json_bool(const char *text, const char *key, int *out)
     return 0;
 }
 
-/* The chosen playlist: XBOX_MUSIC_PLAYLIST, else custom_music_choices.json
- * beside the saves, else "" (the game's own music). */
-static void read_choice(char *out, size_t size)
+/* 1 when the list `key` of a small JSON text ("key": ["a", "b"]) holds the
+ * string `value`. Pack folders and song keys are file names, which have no
+ * quotes or backslashes, so they are written and compared as they are. */
+static int json_list_has(const char *text, const char *key, const char *value)
 {
-    const char *env = getenv("XBOX_MUSIC_PLAYLIST");
-    WCHAR path[MAX_PATH];
-    char *path_utf8 = NULL;
-    FILE *f = NULL;
+    char quoted[64], item[600];
+    const char *list, *end, *at;
 
-    out[0] = 0;
-    if (env && *env) {
-        snprintf(out, size, "%s", env);
-        fprintf(stderr, "[MUSIC] playlist \"%s\" (XBOX_MUSIC_PLAYLIST)\n", out);
-        return;
-    }
+    snprintf(quoted, sizeof quoted, "\"%s\"", key);
+    list = strstr(text, quoted);
+    if (!list) return 0;
+    list = strchr(list + strlen(quoted), '[');
+    if (!list) return 0;
+    end = strchr(list, ']');
+    if (!end) return 0;
+    snprintf(item, sizeof item, "\"%s\"", value);
+    at = strstr(list, item);
+    return at != NULL && at < end;
+}
+
+/* custom_music_choices.json, beside the saves, as text (malloc'd); NULL when
+ * there is none. */
+static char *read_choice_file(void)
+{
+    WCHAR path[MAX_PATH];
+    char *path_utf8 = NULL, *text = NULL;
+    FILE *f = NULL;
+    long size;
+
     if (xbox_translate_path("U:\\custom_music_choices.json", path, MAX_PATH))
         path_utf8 = wide_to_utf8(path);
     if (path_utf8) f = musicpacks_fopen(path_utf8);
-    if (!f)
+    if (!f) {
         fprintf(stderr, "[MUSIC] no choice file at %s -- the game's own music\n",
                 path_utf8 ? path_utf8 : "(the save folder isn't known yet)");
-    if (f) {
-        char text[4096];
-        size_t len = fread(text, 1, sizeof text - 1, f);
-        char *playlist;
-        fclose(f);
-        text[len] = 0;
-        playlist = musicpacks_json_string(text, "playlist");
-        if (json_number(text, "loudness", &s_loudness))
-            fprintf(stderr, "[MUSIC] loudness %.1f LUFS (custom_music_choices.json)\n", s_loudness);
-        if (json_bool(text, "skip_song_on_restart", &s_skip_on_restart))
-            fprintf(stderr, "[MUSIC] skip song on track restart: %s (custom_music_choices.json)\n",
-                    s_skip_on_restart ? "on" : "off");
-        if (json_number(text, "air_effect", &s_air_strength))
-            fprintf(stderr, "[MUSIC] air effect %.2f (custom_music_choices.json)\n", s_air_strength);
-        if (playlist) {
-            snprintf(out, size, "%s", playlist);
-            free(playlist);
-        } else {
-            fprintf(stderr, "[MUSIC] custom_music_choices.json has no \"playlist\" -- the game's own music\n");
-        }
+        free(path_utf8);
+        return NULL;
     }
-    if (out[0]) fprintf(stderr, "[MUSIC] playlist \"%s\" (custom_music_choices.json)\n", out);
+    fseek(f, 0, SEEK_END);
+    size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (size >= 0 && size < 4L * 1024 * 1024) text = (char *)malloc((size_t)size + 1);
+    if (text) text[fread(text, 1, (size_t)size, f)] = 0;
+    fclose(f);
     free(path_utf8);
+    return text;
 }
 
-/* The playlist's songs: one pack's, or every pack's for "Mixed". */
-static void build_playlist(const char *choice)
+/* The ticks and settings, from custom_music_choices.json (the Jukebox
+ * Editor writes it):
+ *   "playlist":   "Custom" (the "packs" listed), "<pack folder>" (one pack),
+ *                 "Mixed" (every pack) or "SSX Tricky" (none)
+ *   "packs":      the packs ticked, by folder
+ *   "game_songs": "SSX Tricky" ticked (its songs join a playlist of packs)
+ *   "songs_off":  the songs unticked, by key ("<pack folder>/<file name>",
+ *                 "SSX Tricky/<file>" for the game's)
+ *   "shuffle":    play the playlist in a random order
+ *   "jukebox_playlist": the pause menu's choice: "Mixed" (every ticked page)
+ *                 or one page's folder ("SSX Tricky" for the game's songs)
+ *   "loudness", "skip_song_on_restart", "song_overlay", "air_effect": the settings.
+ * XBOX_MUSIC_PLAYLIST, when set, wins over "playlist" (for testing). With no
+ * file: "SSX Tricky" ticked, no pack, every song ticked -- the game's own music. */
+static void read_choices(void)
 {
-    int total = 0, i, j;
-    int mixed = (_stricmp(choice, "Mixed") == 0);
+    const char *env = getenv("XBOX_MUSIC_PLAYLIST");
+    char *text = read_choice_file();
+    char *playlist = NULL;
+    int page, n;
 
-    for (i = 0; i < s_library.npacks; i++) {
-        if (mixed || _stricmp(s_library.packs[i].folder, choice) == 0)
-            total += s_library.packs[i].ntracks;
+    if (text) {
+        float loudness;
+        if (json_number(text, "loudness", &loudness) && loudness != OLD_DEFAULT_LUFS) {
+            s_loudness = loudness;
+            s_loudness_chosen = 1;
+            fprintf(stderr, "[MUSIC] loudness %.1f LUFS (custom_music_choices.json)\n", s_loudness);
+        }
+        if (json_bool(text, "song_overlay", &s_overlay_on))
+            fprintf(stderr, "[MUSIC] song/artist overlay: %s (custom_music_choices.json)\n",
+                    s_overlay_on ? "on" : "off");
+        if (json_bool(text, "skip_song_on_restart", &s_skip_on_restart))
+            fprintf(stderr, "[MUSIC] skip song on restart: %s (custom_music_choices.json)\n",
+                    s_skip_on_restart ? "on" : "off");
+        {
+            int shuffle = 0;
+            if (json_bool(text, "shuffle", &shuffle)) s_shuffle = shuffle;
+        }
+        if (json_number(text, "air_effect", &s_air_strength)) {
+            s_air_chosen = 1;
+            fprintf(stderr, "[MUSIC] air effect %.2f (custom_music_choices.json)\n", s_air_strength);
+        }
+        playlist = musicpacks_json_string(text, "playlist");
     }
-    if (total == 0) return;
-    s_playlist = (const MusicTrack **)malloc(sizeof(MusicTrack *) * (size_t)total);
-    if (!s_playlist) return;
+    if (env && *env) {
+        free(playlist);
+        playlist = _strdup(env);
+        fprintf(stderr, "[MUSIC] playlist \"%s\" (XBOX_MUSIC_PLAYLIST)\n", env);
+    } else if (playlist) {
+        fprintf(stderr, "[MUSIC] playlist \"%s\" (custom_music_choices.json)\n", playlist);
+    }
 
-    for (i = 0; i < s_library.npacks; i++) {
-        const MusicPack *pack = &s_library.packs[i];
-        if (!mixed && _stricmp(pack->folder, choice) != 0) continue;
-        for (j = 0; j < pack->ntracks; j++) s_playlist[s_playlist_count++] = &pack->tracks[j];
-        if (!mixed) snprintf(s_playlist_name, sizeof s_playlist_name, "%s", pack->name);
+    for (page = 1; page < s_npages; page++) {
+        const char *folder = s_page[page]->folder;
+        if (!playlist)                              s_page_on[page] = 0;
+        else if (_stricmp(playlist, "Mixed") == 0)  s_page_on[page] = 1;
+        else if (_stricmp(playlist, "Custom") == 0) s_page_on[page] = text && json_list_has(text, "packs", folder);
+        else                                        s_page_on[page] = _stricmp(playlist, folder) == 0;
     }
-    if (mixed) snprintf(s_playlist_name, sizeof s_playlist_name, "Mixed");
+    {
+        int game_on = !playlist || _stricmp(playlist, "SSX Tricky") == 0;
+        if (text) json_bool(text, "game_songs", &game_on);
+        s_page_on[GAME_PAGE] = (unsigned char)(game_on != 0);
+    }
+    for (n = 0; n < s_ntracks; n++)
+        s_track_on[n] = !(text && json_list_has(text, "songs_off", s_tracks[n]->key));
+
+    s_jukebox_page = -1;
+    if (text) {
+        char *jukebox = musicpacks_json_string(text, "jukebox_playlist");
+        for (page = 0; jukebox && page < s_npages; page++)
+            if (_stricmp(jukebox, s_page[page]->folder) == 0) s_jukebox_page = page;
+        free(jukebox);
+    }
+    free(playlist);
+    free(text);
+}
+
+/* Writes the ticks and settings to custom_music_choices.json (the format
+ * read_choices reads). */
+static void write_choices(void)
+{
+    WCHAR path[MAX_PATH];
+    FILE *f;
+    int page, n, first, any_pack = 0;
+
+    if (!xbox_translate_path("U:\\custom_music_choices.json", path, MAX_PATH)) {
+        fprintf(stderr, "[MUSIC] the save folder isn't known: the choices are not saved\n");
+        return;
+    }
+    f = _wfopen(path, L"wb");
+    if (!f) {
+        fprintf(stderr, "[MUSIC] custom_music_choices.json can't be written: the choices are not saved\n");
+        return;
+    }
+    for (page = 1; page < s_npages; page++) any_pack |= s_page_on[page];
+
+    fprintf(f, "{\n  \"playlist\": \"%s\",\n  \"packs\": [", any_pack ? "Custom" : "SSX Tricky");
+    for (page = 1, first = 1; page < s_npages; page++) {
+        if (!s_page_on[page]) continue;
+        fprintf(f, "%s\"%s\"", first ? "" : ", ", s_page[page]->folder);
+        first = 0;
+    }
+    fprintf(f, "],\n  \"game_songs\": %s,\n  \"songs_off\": [", s_page_on[GAME_PAGE] ? "true" : "false");
+    for (n = 0, first = 1; n < s_ntracks; n++) {
+        if (s_track_on[n]) continue;
+        fprintf(f, "%s\n    \"%s\"", first ? "" : ",", s_tracks[n]->key);
+        first = 0;
+    }
+    fprintf(f, "%s],\n", first ? "" : "\n  ");
+    if (s_loudness_chosen) fprintf(f, "  \"loudness\": %.1f,\n", s_loudness);
+    if (s_air_chosen) fprintf(f, "  \"air_effect\": %.2f,\n", s_air_strength);
+    fprintf(f, "  \"shuffle\": %s,\n", s_shuffle ? "true" : "false");
+    fprintf(f, "  \"jukebox_playlist\": \"%s\",\n",
+            s_jukebox_page >= 0 ? s_page[s_jukebox_page]->folder : "Mixed");
+    fprintf(f, "  \"song_overlay\": %s,\n", s_overlay_on ? "true" : "false");
+    fprintf(f, "  \"skip_song_on_restart\": %s\n}\n", s_skip_on_restart ? "true" : "false");
+    fclose(f);
+    fprintf(stderr, "[MUSIC] choices saved to custom_music_choices.json\n");
+}
+
+/* A page's songs are in the playlist: the page is ticked, has a ticked song,
+ * and (for "SSX Tricky") a pack is ticked too -- "SSX Tricky" alone is the
+ * game's own music, played by the game as shipped. */
+static int page_plays(int page)
+{
+    int any_pack = 0, p, j;
+    if (page < 0 || page >= s_npages || !s_page_on[page]) return 0;
+    for (p = 1; p < s_npages; p++) any_pack |= s_page_on[p];
+    if (!any_pack) return 0;
+    for (j = 0; j < s_page[page]->ntracks; j++)
+        if (s_track_on[s_page_first[page] + j]) return 1;
+    return 0;
+}
+
+/* The playlists the pause menu offers: -1 ("Mixed", every page that plays)
+ * when more than one page plays, then each page that plays. Returns how many. */
+static int jukebox_playlists(int *out, int max)
+{
+    int count = 0, plays = 0, page;
+    for (page = 0; page < s_npages; page++) plays += page_plays(page);
+    if (plays > 1 && count < max) out[count++] = -1;
+    for (page = 0; page < s_npages && count < max; page++)
+        if (page_plays(page)) out[count++] = page;
+    return count;
+}
+
+/* The playlist: the ticked songs of the pages that play (page_plays), page
+ * after page -- "SSX Tricky" first -- or of the one page the pause menu
+ * chose. Made at start-up, when the Jukebox Editor closes and when the pause
+ * menu picks another playlist (in a race: under s_playlist_lock, which the
+ * player thread and the song row take to read it). */
+static void build_playlist(void)
+{
+    const MusicTrack **list = NULL, **old_list;
+    int *numbers = NULL, *old_numbers;
+    int count = 0, pages = 0, last_page = -1, page, j;
+
+    if (!page_plays(s_jukebox_page)) s_jukebox_page = -1;   /* that page no longer plays: all of them */
+    if (s_ntracks > 0) {
+        list = (const MusicTrack **)malloc(sizeof *list * (size_t)s_ntracks);
+        numbers = (int *)malloc(sizeof *numbers * (size_t)s_ntracks);
+        if (!list || !numbers) {
+            free((void *)list);
+            free(numbers);
+            list = NULL;
+            numbers = NULL;
+        }
+    }
+    for (page = 0; list && page < s_npages; page++) {
+        int added = 0;
+        if (!page_plays(page)) continue;
+        if (s_jukebox_page >= 0 && page != s_jukebox_page) continue;
+        for (j = 0; j < s_page[page]->ntracks; j++) {
+            int n = s_page_first[page] + j;
+            if (!s_track_on[n]) continue;
+            list[count] = s_tracks[n];
+            numbers[count] = n;
+            count++;
+            added = 1;
+        }
+        if (added) {
+            pages++;
+            last_page = page;
+        }
+    }
+
+    EnterCriticalSection(&s_playlist_lock);
+    if (pages == 1) snprintf(s_playlist_name, sizeof s_playlist_name, "%s", s_page[last_page]->name);
+    else snprintf(s_playlist_name, sizeof s_playlist_name, "Mixed");
+    old_list = s_playlist;
+    old_numbers = s_playlist_track;
+    s_playlist = list;
+    s_playlist_track = numbers;
+    s_playlist_count = count;
+    InterlockedExchange(&s_current_song, -1);
+    InterlockedExchange(&s_song_after, -1);
+    InterlockedExchange(&s_song_before, -1);
+    InterlockedIncrement(&s_playlist_generation);
+    LeaveCriticalSection(&s_playlist_lock);
+    free((void *)old_list);
+    free(old_numbers);
 }
 
 static DWORD WINAPI loudness_thread(void *unused);
 static DWORD WINAPI player_thread(void *unused);
 
-void custommusic_init(void)
+/* -------------------------------------------------------------------------
+ * The loudness cache: custom_music_loudness.txt beside the saves, one line a
+ * song: "<LUFS> <file size> <song key>". A song is measured once (about half
+ * a second of decoding, in the background) and read from here after that,
+ * so starting the game doesn't decode every song again. A song whose file
+ * size changed is measured again.
+ * ------------------------------------------------------------------------- */
+
+static WCHAR s_cache_path[MAX_PATH];
+static long  *s_track_size;                /* by track number: its file's size, 0 unknown */
+
+static long file_size(const char *path)
 {
-    char choice[256];
-    char *folder = music_folder();
-    const char *loudness_env;
+    FILE *f = musicpacks_fopen(path);
+    long size = 0;
+    if (!f) return 0;
+    if (fseek(f, 0, SEEK_END) == 0) size = ftell(f);
+    fclose(f);
+    return size > 0 ? size : 0;
+}
+
+static void read_loudness_cache(void)
+{
+    FILE *f;
+    char line[1024];
+    int n, found = 0;
+
+    if (!xbox_translate_path("U:\\custom_music_loudness.txt", s_cache_path, MAX_PATH)) {
+        s_cache_path[0] = 0;
+        return;
+    }
+    f = _wfopen(s_cache_path, L"rb");
+    if (!f) return;
+    while (fgets(line, sizeof line, f)) {
+        float lufs;
+        long size;
+        int key_at = 0;
+        char *end;
+        if (sscanf(line, "%f %ld %n", &lufs, &size, &key_at) < 2 || key_at <= 0) continue;
+        for (end = line + key_at; *end && *end != '\r' && *end != '\n'; end++) {}
+        *end = 0;
+        for (n = 0; n < s_ntracks; n++) {
+            if (s_track_measured[n] || strcmp(s_tracks[n]->key, line + key_at) != 0) continue;
+            if (!s_track_size[n]) s_track_size[n] = file_size(s_tracks[n]->path);
+            if (s_track_size[n] != size) break;    /* the file changed: measure it again */
+            s_track_lufs[n] = lufs;
+            s_track_measured[n] = 1;
+            found++;
+            break;
+        }
+    }
+    fclose(f);
+    fprintf(stderr, "[MUSIC] loudness of %d songs from custom_music_loudness.txt\n", found);
+}
+
+/* Adds a measured song to the cache (loudness thread). */
+static void add_to_loudness_cache(int track, float lufs)
+{
+    FILE *f;
+    if (!s_cache_path[0] || !s_track_size || s_tracks[track]->format == MUSIC_GAME_SONG) return;
+    if (!s_track_size[track]) s_track_size[track] = file_size(s_tracks[track]->path);
+    f = _wfopen(s_cache_path, L"ab");
+    if (!f) return;
+    fprintf(f, "%.2f %ld %s\n", lufs, s_track_size[track], s_tracks[track]->key);
+    fclose(f);
+}
+
+/* The loudness thread (once) and the player thread (when it isn't running). */
+static void start_threads(void)
+{
     HANDLE thread;
 
-    if (!folder) return;
-    musicpacks_scan(&s_library, folder);
-    if (s_library.npacks == 0) {                /* no pack: nothing to do */
-        fprintf(stderr, "[MUSIC] no music packs in %s -- the game's own music\n", folder);
-        free(folder);
-        return;
-    }
-    free(folder);
-
-    read_choice(choice, sizeof choice);
-    if (!choice[0] || _stricmp(choice, "SSX Tricky") == 0) {
-        printf("Custom music: %d packs installed; playing the game's own music\n", s_library.npacks);
-        return;
-    }
-    build_playlist(choice);
-    if (s_playlist_count == 0) {
-        fprintf(stderr, "[MUSIC] no installed pack is called \"%s\" -- the game's own music\n", choice);
-        return;
-    }
-
-    loudness_env = getenv("XBOX_MUSIC_LOUDNESS");
-    if (loudness_env && *loudness_env) s_loudness = (float)atof(loudness_env);
-    if (s_loudness > -6.0f) s_loudness = -6.0f;
-    if (s_loudness < -40.0f) s_loudness = -40.0f;
-    printf("Custom music: \"%s\", %d songs (played at %.1f LUFS)\n", s_playlist_name, s_playlist_count, s_loudness);
-
-    s_song_lufs = (volatile float *)calloc((size_t)s_playlist_count, sizeof(float));
-    if (s_song_lufs) {
+    if (!s_loudness_started) {
+        s_loudness_started = 1;
         thread = CreateThread(NULL, 0, loudness_thread, NULL, 0, NULL);
         if (thread) {
             SetThreadPriority(thread, THREAD_PRIORITY_BELOW_NORMAL);
             CloseHandle(thread);
         }
     }
+    if (!s_player_running) {
+        s_player_running = 1;
+        thread = CreateThread(NULL, 0, player_thread, NULL, 0, NULL);
+        if (!thread) {
+            fprintf(stderr, "[MUSIC] the player thread could not start -- the game's own music\n");
+            s_player_running = 0;
+            return;
+        }
+        SetThreadPriority(thread, THREAD_PRIORITY_ABOVE_NORMAL);
+        CloseHandle(thread);
+    }
+}
 
-    s_active = 1;
-    thread = CreateThread(NULL, 0, player_thread, NULL, 0, NULL);
-    if (!thread) {
-        fprintf(stderr, "[MUSIC] the player thread could not start -- the game's own music\n");
+/* The playlist from the ticks; custom music plays when it has songs. */
+static void apply_playlist(void)
+{
+    const char *loudness_env = getenv("XBOX_MUSIC_LOUDNESS");
+
+    build_playlist();
+    if (s_playlist_count == 0) {
+        printf("Custom music: %d packs installed, none ticked; playing the game's own music\n",
+               s_library.npacks);
         s_active = 0;
         return;
     }
-    SetThreadPriority(thread, THREAD_PRIORITY_ABOVE_NORMAL);
-    CloseHandle(thread);
+    if (loudness_env && *loudness_env) s_loudness = (float)atof(loudness_env);
+    if (s_loudness > -6.0f) s_loudness = -6.0f;
+    if (s_loudness < -40.0f) s_loudness = -40.0f;
+    printf("Custom music: \"%s\", %d songs (played at %.1f LUFS)\n", s_playlist_name, s_playlist_count, s_loudness);
+    /* The player and loudness threads start when the first race loads (or a
+     * preview plays): nothing of custom music runs while the game boots. */
+    s_active = 1;
+}
+
+/* The game's own songs as page 0, described by ssx_tricky.json (built into
+ * the exe: resource SSX_TRICKY_SONGS) and played from jukebox.big. */
+static void load_game_songs(void)
+{
+    HRSRC resource = FindResourceA(NULL, "SSX_TRICKY_SONGS", MAKEINTRESOURCEA(10) /* RT_RCDATA */);
+    HGLOBAL loaded = resource ? LoadResource(NULL, resource) : NULL;
+    const char *data = loaded ? (const char *)LockResource(loaded) : NULL;
+    DWORD size = resource ? SizeofResource(NULL, resource) : 0;
+    char *text;
+
+    music_jukebox_load();
+    if (!data || size == 0) {
+        fprintf(stderr, "[MUSIC] the game's song list (SSX_TRICKY_SONGS) isn't in the exe\n");
+    } else if ((text = (char *)malloc((size_t)size + 1)) != NULL) {
+        memcpy(text, data, size);
+        text[size] = 0;
+        if (!musicpacks_game_pack(&s_game, "SSX Tricky", text))
+            fprintf(stderr, "[MUSIC] the game's song list isn't valid JSON\n");
+        free(text);
+    }
+    if (!s_game.name) {                                 /* an empty page, still called SSX Tricky */
+        memset(&s_game, 0, sizeof s_game);
+        s_game.folder = _strdup("SSX Tricky");
+        s_game.name = _strdup("SSX Tricky");
+    }
+}
+
+void custommusic_init(void)
+{
+    char *folder = music_folder();
+    int page, j, total = 0;
+    size_t slots;
+
+    InitializeCriticalSection(&s_playlist_lock);
+
+    if (folder) {
+        musicpacks_scan(&s_library, folder);
+        if (s_library.npacks == 0)
+            fprintf(stderr, "[MUSIC] no music packs in %s -- the game's own music\n", folder);
+        free(folder);
+    }
+    load_game_songs();
+
+    s_npages = 1 + s_library.npacks;
+    s_page = (const MusicPack **)calloc((size_t)s_npages, sizeof *s_page);
+    s_page_first = (int *)calloc((size_t)s_npages, sizeof *s_page_first);
+    s_page_on = (unsigned char *)calloc((size_t)s_npages, 1);
+    if (!s_page || !s_page_first || !s_page_on) goto out_of_memory;
+    s_page[GAME_PAGE] = &s_game;
+    for (page = 1; page < s_npages; page++) s_page[page] = &s_library.packs[page - 1];
+    for (page = 0; page < s_npages; page++) total += s_page[page]->ntracks;
+
+    slots = total > 0 ? (size_t)total : 1;
+    s_tracks = (const MusicTrack **)calloc(slots, sizeof *s_tracks);
+    s_track_page = (int *)calloc(slots, sizeof *s_track_page);
+    s_track_on = (unsigned char *)calloc(slots, 1);
+    s_track_lufs = (volatile float *)calloc(slots, sizeof(float));
+    s_track_measured = (volatile unsigned char *)calloc(slots, 1);
+    if (!s_tracks || !s_track_page || !s_track_on || !s_track_lufs || !s_track_measured) goto out_of_memory;
+    for (page = 0; page < s_npages; page++) {
+        s_page_first[page] = s_ntracks;
+        for (j = 0; j < s_page[page]->ntracks; j++) {
+            const MusicTrack *track = &s_page[page]->tracks[j];
+            if (track->loudness < 0.0f) {          /* given by the description: not measured */
+                s_track_lufs[s_ntracks] = track->loudness;
+                s_track_measured[s_ntracks] = 1;
+            }
+            s_track_page[s_ntracks] = page;
+            s_tracks[s_ntracks++] = track;
+        }
+    }
+
+    s_track_size = (long *)calloc(slots, sizeof *s_track_size);
+    if (s_track_size) read_loudness_cache();
+    read_choices();
+    apply_playlist();
+    return;
+
+out_of_memory:
+    fprintf(stderr, "[MUSIC] out of memory -- the game's own music\n");
+    s_npages = 0;
+    s_ntracks = 0;
 }
 
 /* =========================================================================
@@ -393,6 +764,13 @@ void hook_levels_00110AA0(void)
         s_place = place;
         InterlockedIncrement(&s_place_generation);
         fprintf(stderr, "[MUSIC] menus: the game's own music\n");
+        return;
+    }
+
+    /* the first race: the player and loudness threads start (apply_playlist) */
+    start_threads();
+    if (!s_player_running) {
+        s_active = 0;
         return;
     }
 
@@ -472,12 +850,18 @@ static void show_song_in_slot(uint32_t mgr, int slot, int song)
     uint32_t address = mgr + MGR_SONG_NAMES + (uint32_t)slot * SONG_NAME_SIZE;
     int i;
 
-    if (slot < 0 || slot >= SONG_SLOTS || song < 0 || song >= s_playlist_count) return;
+    if (slot < 0 || slot >= SONG_SLOTS) return;
+    EnterCriticalSection(&s_playlist_lock);
+    if (song < 0 || song >= s_playlist_count) {
+        LeaveCriticalSection(&s_playlist_lock);
+        return;
+    }
+    row_name(song, name);
+    LeaveCriticalSection(&s_playlist_lock);
     if (!(s_saved_slots & (1u << slot))) {
         for (i = 0; i < SONG_NAME_SIZE; i++) s_saved_names[slot][i] = (char)MEM8(address + i);
         s_saved_slots |= 1u << slot;
     }
-    row_name(song, name);
     for (i = 0; i < SONG_NAME_SIZE; i++) MEM8(address + i) = (uint8_t)(i < (int)strlen(name) ? name[i] : 0);
 }
 
@@ -526,7 +910,7 @@ void hook_music_volume_0011B150(void)
 {
     uint32_t mgr = g_ecx, player, volume_ptr = 0;
 
-    if (s_active && s_race_running && mgr >= 0x10000u) {
+    if (((s_active && s_race_running) || s_preview_silenced) && mgr >= 0x10000u) {
         player = MEM32(mgr + MGR_MUSIC_PLAYER);
         if (player >= 0x10000u) volume_ptr = MEM32(player + 0xC);
         if (volume_ptr >= 0x10000u) {
@@ -693,6 +1077,584 @@ void hook_end_race_0002CE81(void)
     }
 }
 
+/* =========================================================================
+ * The pause menu's sound options: "jukebox playlist" and "skip song on
+ * track restart"
+ * ========================================================================= */
+
+/* The sound options screen (built by 0xDCF20) keeps its rows in a table at
+ * +0x1004, 24 bytes a row:
+ *   +0 type, +8 value, +0xC number of values, +0x10 wraps, +0x14 label (UTF-16)
+ * with the number of rows at +0x1000 and room for 10. Left / right on a
+ * row with values is handled for every row alike (0xD2610); the type only
+ * decides what else happens and what is drawn after the label (0xD1F60).
+ * Our rows have types of their own, so the game does nothing more with them;
+ * their values are drawn by the label hook below, in the value column, as
+ * the game draws its own list values.
+ *
+ * With custom music on, the game's "song" row becomes "jukebox playlist":
+ * left / right picks the playlist, and the playlist's name and the song
+ * playing are shown smaller, centred between the row's gold arrows. On that
+ * row A (Cross) skips to the next song, and an "accept" prompt shows above
+ * "back": white on the playlist row, dimmed on the others (where A does
+ * nothing). "skip song on restart" goes right under the playlist row (if
+ * there is room: two-player races already fill the ten rows). */
+#define OPTIONS_ROWS          0x1004u
+#define OPTIONS_ROW_COUNT     0x1000u
+#define OPTIONS_CURRENT_ROW   0xFFCu
+#define OPTIONS_ROW_SIZE      24u
+#define OPTIONS_MAX_ROWS      10
+#define ROW_TYPE_SKIP_SONG    0x40u       /* not one of the game's (8 .. 0x15) */
+#define ROW_TYPE_PLAYLIST     0x41u
+#define MAX_PLAYLISTS         64
+
+/* The playlist row's texts, between the gold arrows 0xD1F60 draws on the
+ * current row: the left one at the value column - 23, the right one at the
+ * value column + 140 (the width of a slider, 135, + 5: our rows have no
+ * value the game measures). */
+#define PLAYLIST_TEXT_LEFT    296.0f      /* just right of the left arrow */
+#define PLAYLIST_TEXT_RIGHT   443.0f      /* just left of the right arrow */
+#define PLAYLIST_NAME_SCALE   0.8f        /* the name: this much of the row's text size */
+#define PLAYLIST_NAME_RAISE   3.0f        /* ...this far above the row's text */
+#define SONG_LINE_BELOW       9.0f        /* the song: this far under the row's text */
+#define SONG_LINE_SCALE       0.55f       /* ...this much of the row's text size */
+#define SONG_LINE_BRIGHTNESS  0.75f
+
+/* The "accept" prompt: drawn as the game draws "back" (0xD06C0), a line above. */
+#define BUTTONS_ACCEPT        0x880u      /* A or Start, in a menu's pressed buttons (0xCA6F0) */
+#define SHAPE_PROMPT_ACCEPT   0x61u       /* the A glyph */
+#define ACCEPT_LINE_ABOVE     16.0f
+#define VALUE_COLUMN_X        0x19BF7Cu   /* the float x the game draws values at */
+#define TEXT_COLOUR           0x1BAF70u   /* the text colour: alpha, red, green, blue floats */
+
+static uint32_t s_row_texts;              /* guest UTF-16 texts of our rows, at these offsets: */
+#define ROW_LABEL            0u           /* "skip song on restart" */
+#define ROW_OFF             64u
+#define ROW_ON              80u
+#define ROW_PLAYLIST_LABEL  96u           /* "jukebox playlist" */
+#define ROW_PLAYLIST_NAME  144u           /* the playlist's name (at most 39 letters) */
+#define ROW_SONG           240u           /* the song playing (at most 59 letters) */
+#define ROW_ACCEPT         368u           /* "accept" */
+#define ROW_ACCEPT_LIST    384u           /* the prompt box's list of texts: one pointer, to "accept" */
+#define ROW_ACCEPT_ENABLED 388u           /* ...and of "enabled" bytes: 0 draws it dimmed */
+#define ROW_NOW_LABEL      400u           /* "now playing" */
+#define ROW_NOW_SONG       432u           /* the race banner's song (at most 89 letters) */
+#define NOW_SONG_LETTERS    89u
+#define ROW_OVERLAY_LABEL  624u           /* "song/artist overlay" */
+#define ROW_TEXTS_SIZE     672u
+
+/* Plain ASCII into guest UTF-16 (at most `max` letters): accents dropped as
+ * the game's font has none, and no '%' (the text is drawn as a format). */
+static void put_utf16(uint32_t at, const char *text, uint32_t max)
+{
+    static const char latin1[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
+    const unsigned char *in;
+    uint32_t n = 0;
+    for (in = (const unsigned char *)text; *in && n < max; in++) {
+        int c;
+        if (*in < 0x80) c = *in;
+        else if ((*in & 0xE0) == 0xC0 && in[1]) {
+            unsigned code = ((unsigned)(*in & 0x1F) << 6) | (in[1] & 0x3F);
+            c = code >= 0xC0 && code <= 0xFF ? latin1[code - 0xC0] : '?';
+            in++;
+        } else if ((*in & 0xC0) == 0x80) continue;
+        else c = '?';
+        if (c < 0x20 || c == '%') continue;
+        MEM16(at + 2u * n++) = (uint16_t)c;
+    }
+    MEM16(at + 2u * n) = 0;
+}
+
+static int row_texts_ready(void)
+{
+    if (!s_row_texts) {
+        s_row_texts = xbox_HeapAlloc(ROW_TEXTS_SIZE, 16);
+        if (!s_row_texts) return 0;
+        put_utf16(s_row_texts + ROW_LABEL, "skip song on restart", 31);
+        put_utf16(s_row_texts + ROW_OFF, "off", 7);
+        put_utf16(s_row_texts + ROW_ON, "on", 7);
+        put_utf16(s_row_texts + ROW_PLAYLIST_LABEL, "jukebox playlist", 23);
+        put_utf16(s_row_texts + ROW_PLAYLIST_NAME, "", 39);
+        put_utf16(s_row_texts + ROW_SONG, "", 59);
+        put_utf16(s_row_texts + ROW_ACCEPT, "accept", 7);
+        MEM32(s_row_texts + ROW_ACCEPT_LIST) = s_row_texts + ROW_ACCEPT;
+        MEM8(s_row_texts + ROW_ACCEPT_ENABLED) = 0;
+        put_utf16(s_row_texts + ROW_NOW_LABEL, "now playing", 15);
+        put_utf16(s_row_texts + ROW_NOW_SONG, "", NOW_SONG_LETTERS);
+        put_utf16(s_row_texts + ROW_OVERLAY_LABEL, "song/artist overlay", 23);
+    }
+    return 1;
+}
+
+/* A guest UTF-16 label reads `text` (ASCII, case not minded). */
+static int label_is(uint32_t label, const char *text)
+{
+    uint32_t i;
+    if (label < 0x10000u) return 0;
+    for (i = 0; text[i]; i++) {
+        uint16_t c = MEM16(label + 2u * i);
+        if (c >= 'A' && c <= 'Z') c = (uint16_t)(c + 'a' - 'A');
+        if (c != (uint8_t)text[i]) return 0;
+    }
+    return MEM16(label + 2u * i) == 0;
+}
+
+/* The playlist's name and the song playing, into the row's texts. */
+static void update_playlist_texts(void)
+{
+    char song[256];
+    int current;
+
+    song[0] = 0;
+    EnterCriticalSection(&s_playlist_lock);
+    put_utf16(s_row_texts + ROW_PLAYLIST_NAME, s_playlist_name, 39);
+    current = (int)s_current_song;
+    if (current >= 0 && current < s_playlist_count) {
+        const MusicTrack *track = s_playlist[current];
+        if (track->artist[0]) snprintf(song, sizeof song, "%s - %s", track->title, track->artist);
+        else snprintf(song, sizeof song, "%s", track->title);
+    }
+    LeaveCriticalSection(&s_playlist_lock);
+    put_utf16(s_row_texts + ROW_SONG, song, 59);
+}
+
+/* The playlist row's value: the pause menu's choice among jukebox_playlists. */
+static uint32_t playlist_row_value(const int *playlists, int count)
+{
+    int i;
+    for (i = 0; i < count; i++)
+        if (playlists[i] == s_jukebox_page) return (uint32_t)i;
+    return 0;
+}
+
+/* The pause menu's "skip song on restart" row changed: saved with the
+ * rest of the choices. */
+static void save_skip_on_restart(void)
+{
+    write_choices();
+}
+
+/* Copies the sound options' row `from` over row `to`. */
+static void copy_row(uint32_t screen, uint32_t from, uint32_t to)
+{
+    uint32_t b;
+    for (b = 0; b < OPTIONS_ROW_SIZE; b += 4)
+        MEM32(screen + OPTIONS_ROWS + to * OPTIONS_ROW_SIZE + b) =
+            MEM32(screen + OPTIONS_ROWS + from * OPTIONS_ROW_SIZE + b);
+}
+
+/* The rows in this order: the game's rows as they were, then "jukebox
+ * playlist" and "skip song on restart" at the bottom. */
+static void put_our_rows_last(uint32_t screen, uint32_t count)
+{
+    uint8_t saved[OPTIONS_MAX_ROWS][OPTIONS_ROW_SIZE];
+    uint32_t order[OPTIONS_MAX_ROWS], type[OPTIONS_MAX_ROWS], n = 0, i, b;
+
+    for (i = 0; i < count; i++) {
+        for (b = 0; b < OPTIONS_ROW_SIZE; b++)
+            saved[i][b] = MEM8(screen + OPTIONS_ROWS + i * OPTIONS_ROW_SIZE + b);
+        type[i] = MEM32(screen + OPTIONS_ROWS + i * OPTIONS_ROW_SIZE);
+    }
+    for (i = 0; i < count; i++)
+        if (type[i] != ROW_TYPE_PLAYLIST && type[i] != ROW_TYPE_SKIP_SONG) order[n++] = i;
+    for (i = 0; i < count; i++) if (type[i] == ROW_TYPE_PLAYLIST) order[n++] = i;
+    for (i = 0; i < count; i++) if (type[i] == ROW_TYPE_SKIP_SONG) order[n++] = i;
+
+    for (i = 0; i < n; i++)
+        for (b = 0; b < OPTIONS_ROW_SIZE; b++)
+            MEM8(screen + OPTIONS_ROWS + i * OPTIONS_ROW_SIZE + b) = saved[order[i]][b];
+}
+
+/* 0xDCF20: builds the pause menu's sound options. Afterwards, with custom
+ * music on, the "song" row becomes "jukebox playlist" and our row goes
+ * right under it (if there is room: two-player races already fill the ten
+ * rows), and the two go to the bottom. */
+void hook_sound_options_000DCF20(void);
+void hook_sound_options_000DCF20(void)
+{
+    uint32_t screen = g_ecx, count, row, i, skip_at;
+
+    sub_000DCF20();
+
+    if (!s_active || screen < 0x10000u || !row_texts_ready()) return;
+    s_overlay_row_current = 0;
+    count = MEM32(screen + OPTIONS_ROW_COUNT);
+    if (count > OPTIONS_MAX_ROWS) return;
+    skip_at = count;                               /* no playlist row: at the end */
+
+    /* the game's "song" row: "jukebox playlist" */
+    {
+        int playlists[MAX_PLAYLISTS], n = jukebox_playlists(playlists, MAX_PLAYLISTS);
+        for (i = 0; i < count && n > 0; i++) {
+            row = screen + OPTIONS_ROWS + i * OPTIONS_ROW_SIZE;
+            if (!label_is(MEM32(row + 0x14), "song")) continue;
+            MEM32(row + 0x0) = ROW_TYPE_PLAYLIST;
+            MEM32(row + 0x4) = 0;
+            MEM32(row + 0x8) = playlist_row_value(playlists, n);
+            MEM32(row + 0xC) = (uint32_t)n;
+            MEM8(row + 0x10) = 1;                  /* wraps: no slider is drawn */
+            MEM32(row + 0x14) = s_row_texts + ROW_PLAYLIST_LABEL;
+            update_playlist_texts();
+            skip_at = i + 1;
+            break;
+        }
+    }
+
+    if (count < OPTIONS_MAX_ROWS) {
+        /* the rows from skip_at on move down one */
+        for (i = count; i > skip_at; i--) copy_row(screen, i - 1, i);
+        row = screen + OPTIONS_ROWS + skip_at * OPTIONS_ROW_SIZE;
+        MEM32(row + 0x0) = ROW_TYPE_SKIP_SONG;
+        MEM32(row + 0x4) = 0;
+        MEM32(row + 0x8) = s_skip_on_restart ? 1u : 0u;
+        MEM32(row + 0xC) = 2;                      /* off, on */
+        MEM32(row + 0x10) = 0;
+        MEM8(row + 0x10) = 1;                      /* wraps: no slider is drawn */
+        MEM32(row + 0x14) = s_row_texts + ROW_LABEL;
+        MEM32(screen + OPTIONS_ROW_COUNT) = ++count;
+    }
+    put_our_rows_last(screen, count);
+}
+
+/* The screen's current row is the playlist row. */
+static int on_playlist_row(uint32_t screen)
+{
+    uint32_t current = MEM32(screen + OPTIONS_CURRENT_ROW);
+    if (current >= OPTIONS_MAX_ROWS || current >= MEM32(screen + OPTIONS_ROW_COUNT)) return 0;
+    return MEM32(screen + OPTIONS_ROWS + current * OPTIONS_ROW_SIZE) == ROW_TYPE_PLAYLIST;
+}
+
+/* The screen has a playlist row. */
+static int has_playlist_row(uint32_t screen)
+{
+    uint32_t i, count = MEM32(screen + OPTIONS_ROW_COUNT);
+    for (i = 0; i < count && i < OPTIONS_MAX_ROWS; i++)
+        if (MEM32(screen + OPTIONS_ROWS + i * OPTIONS_ROW_SIZE) == ROW_TYPE_PLAYLIST) return 1;
+    return 0;
+}
+
+/* Calls a guest function: `self` in ecx (any value for cdecl), `n` arguments.
+ * The registers and the stack are put back afterwards. Returns eax. */
+static uint32_t guest_call(void (*fn)(void), uint32_t self, int n, const uint32_t *args)
+{
+    uint32_t saved_eax = g_eax, saved_ecx = g_ecx, saved_edx = g_edx, saved_esp = g_esp, result;
+    int i;
+    for (i = n - 1; i >= 0; i--) { g_esp -= 4; MEM32(g_esp) = args[i]; }
+    g_esp -= 4; MEM32(g_esp) = 0;                  /* the return address the call takes off */
+    g_ecx = self;
+    fn();
+    result = g_eax;
+    g_esp = saved_esp; g_eax = saved_eax; g_ecx = saved_ecx; g_edx = saved_edx;
+    return result;
+}
+
+static uint32_t float_bits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
+static float bits_float(uint32_t u) { float f; memcpy(&f, &u, 4); return f; }
+
+/* Draws guest UTF-16 `text` at x, y in grey `brightness` (1 is white), at
+ * `scale`, with the label's font (0xC2700, cdecl: font, scale, x, y, format). */
+static void draw_text_at(uint32_t font, float scale, float x, float y, uint32_t text, float brightness)
+{
+    uint32_t colour[4], args[5];
+    int i;
+
+    for (i = 0; i < 4; i++) colour[i] = MEM32(TEXT_COLOUR + 4u * i);
+    for (i = 1; i < 4; i++) MEMF(TEXT_COLOUR + 4u * i) = brightness;
+    args[0] = font; args[1] = float_bits(scale); args[2] = float_bits(x); args[3] = float_bits(y);
+    args[4] = text;
+    guest_call(sub_000C2700, font, 5, args);
+    for (i = 0; i < 4; i++) MEM32(TEXT_COLOUR + 4u * i) = colour[i];
+}
+
+/* The width of guest UTF-16 `text` at `scale` (0xC2B60). */
+static float text_width(uint32_t font, float scale, uint32_t text)
+{
+    uint32_t args[3];
+    int32_t width;
+    args[0] = text; args[1] = 0; args[2] = float_bits(scale);
+    width = (int32_t)guest_call(sub_000C2B60, font, 3, args);
+    return width > 0 && width < 4000 ? (float)width : 0.0f;
+}
+
+/* Text centred between the playlist row's arrows, made smaller to fit. */
+static void draw_between_arrows(uint32_t font, float scale, float y, uint32_t text, float brightness)
+{
+    const float room = PLAYLIST_TEXT_RIGHT - PLAYLIST_TEXT_LEFT;
+    float width = text_width(font, scale, text);
+    if (width > room) {
+        scale *= room / width;
+        width = text_width(font, scale, text);
+    }
+    draw_text_at(font, scale, (PLAYLIST_TEXT_LEFT + PLAYLIST_TEXT_RIGHT - width) * 0.5f, y, text,
+                 brightness);
+}
+
+/* =========================================================================
+ * The pause menu's "song/artist overlay" row
+ * ========================================================================= */
+
+/* The sound options' table has room for ten rows, and with "jukebox
+ * playlist" and "skip song on restart" all ten are taken. "song/artist
+ * overlay" is an eleventh row of our own, not in the table: drawn under the
+ * last row (after that row's label, 0xC3110), with the whole list moved up
+ * half a row so the eleven stay centred (0xD1F60 centres the rows on
+ * LIST_MIDDLE_Y, which is lowered while it draws). While it is the current
+ * row the screen's current row is set past the last (no row of the game's
+ * is gold), and its buttons are handled here instead of by 0xD2610: up /
+ * down move off it (wrapping round as the game's rows do), left / right
+ * turn the overlay on or off, back goes back from the last row. */
+#define LIST_MIDDLE_Y         0x198EF8u   /* float: the rows are centred on it */
+#define ROW_PITCH_SCALE       0x19BE98u   /* float: the font's height times this ... */
+#define ROW_PITCH_ADD         0x19BF18u   /* float: ... plus this, a row's height */
+#define LABEL_COLON_X         0x19BF80u   /* float: the labels' ':' */
+#define LABEL_COLON           0x19CB8Cu   /* UTF-16 ":" */
+#define SHAPE_ARROW_LEFT      0x2Bu       /* the gold arrows of the current row */
+#define SHAPE_ARROW_RIGHT     0x2Cu
+#define ARROW_LEFT_X          (-23.0f)    /* from the value column */
+#define ARROW_RIGHT_X         140.0f
+#define ARROW_SIZE            0.8f        /* of the shape's own size */
+#define BUTTONS_UP            0x20001u    /* in a menu's pressed buttons (0xCA6F0) */
+#define BUTTONS_DOWN          0x40002u
+#define BUTTONS_LEFT_RIGHT    0x18000Cu
+#define BUTTONS_BACK          0x140u
+#define GOLD_R                0.9530f     /* the current row's gold (0xD1F60) */
+#define GOLD_G                0.7290f
+#define GOLD_B                0.1061f
+
+void sub_000C30C0(void);   /* draws a text left-aligned (thiscall font: scale, x, y, text; ret 0x10) */
+void sub_000F24E0(void);   /* a shape of the menus' atlas (thiscall atlas: number; ret 4) */
+void sub_000F4380(void);   /* draws a shape (thiscall shape: x, y, width, height, 0; ret 0x14) */
+void sub_0010E9D0(void);   /* the menus' "move" sound (thiscall audio manager) */
+
+static uint32_t s_sound_screen_drawing;   /* the sound options screen 0xD1F60 is drawing */
+
+/* The screen's font (its labels') and the menus' atlas. */
+static uint32_t screen_font(uint32_t screen)
+{
+    uint32_t menu = MEM32(screen + 0xE78);
+    return menu >= 0x10000u ? MEM32(MEM32(menu + 4) + screen + 0xE80) : 0;
+}
+
+static uint32_t screen_atlas(uint32_t screen)
+{
+    uint32_t menu = MEM32(screen + 0xE78);
+    return menu >= 0x10000u ? MEM32(MEM32(menu + 4) + screen + 0xE7C) : 0;
+}
+
+/* A row's height on this screen, as 0xD1F60 works it out. */
+static float row_pitch(uint32_t screen)
+{
+    uint32_t font = screen_font(screen);
+    if (font < 0x10000u) return 0.0f;
+    return (float)(int32_t)MEM32(font + 0xC) * MEMF(ROW_PITCH_SCALE) + MEMF(ROW_PITCH_ADD);
+}
+
+/* The buttons pressed this frame, read as the screen reads them (0xCA6F0).
+ * The read marks them taken (in the pad's +8, the pad kept at
+ * LAST_MENU_PAD); `give_back` hands them back for the screen's own read. */
+#define LAST_MENU_PAD         0x1E9414u
+static uint32_t read_buttons(uint32_t screen, int give_back)
+{
+    uint32_t menu = MEM32(screen + 0xE78), arg = 0xFFFFFFFFu, buttons, pad_before, pad;
+    if (menu < 0x10000u) return 0;
+    pad_before = MEM32(LAST_MENU_PAD);
+    buttons = guest_call(sub_000CA6F0, MEM32(menu + 4) + screen + 0xE78, 1, &arg);
+    pad = MEM32(LAST_MENU_PAD);
+    if (give_back && buttons && pad >= 0x10000u) MEM32(pad + 8) &= ~buttons;
+    MEM32(LAST_MENU_PAD) = pad_before;
+    return buttons;
+}
+
+static void move_sound(void)
+{
+    guest_call(sub_0010E9D0, MEM32(AUDIO_MANAGER_PTR), 0, 0);
+}
+
+/* The buttons, for our eleventh row: 1 when they were handled here (the
+ * screen's 0xD2610 is then not called), 0 to leave them to the screen.
+ * Buttons handled here are read a second time without giving them back, so
+ * they count as taken. */
+static int overlay_row_buttons(uint32_t screen)
+{
+    uint32_t count = MEM32(screen + OPTIONS_ROW_COUNT);
+    uint32_t current = MEM32(screen + OPTIONS_CURRENT_ROW);
+    uint32_t buttons = read_buttons(screen, 1);
+
+    if (count == 0 || count > OPTIONS_MAX_ROWS) return 0;
+    if (s_overlay_row_current) {
+        if (buttons & BUTTONS_BACK) {             /* back, as from the last row */
+            s_overlay_row_current = 0;
+            MEM32(screen + OPTIONS_CURRENT_ROW) = count - 1;
+            return 0;
+        }
+        if (buttons) read_buttons(screen, 0);
+        if (buttons & BUTTONS_UP) {
+            s_overlay_row_current = 0;
+            MEM32(screen + OPTIONS_CURRENT_ROW) = count - 1;
+            move_sound();
+        } else if (buttons & BUTTONS_DOWN) {
+            s_overlay_row_current = 0;
+            MEM32(screen + OPTIONS_CURRENT_ROW) = 0;
+            move_sound();
+        } else if (buttons & BUTTONS_LEFT_RIGHT) {
+            s_overlay_on = !s_overlay_on;
+            move_sound();
+            fprintf(stderr, "[MUSIC] pause menu: song/artist overlay %s\n", s_overlay_on ? "on" : "off");
+            write_choices();
+        } else {
+            MEM32(screen + OPTIONS_CURRENT_ROW) = count;   /* past the last: no row of the game's is gold */
+        }
+        return 1;
+    }
+    if (((buttons & BUTTONS_DOWN) && current == count - 1) || ((buttons & BUTTONS_UP) && current == 0)) {
+        read_buttons(screen, 0);
+        s_overlay_row_current = 1;
+        MEM32(screen + OPTIONS_CURRENT_ROW) = count;
+        move_sound();
+        return 1;
+    }
+    return 0;
+}
+
+/* Draws a shape of the menus' atlas at x, y, at ARROW_SIZE. */
+static void draw_arrow(uint32_t atlas, uint32_t number, float x, float y)
+{
+    uint32_t shape, args[5];
+    shape = guest_call(sub_000F24E0, atlas, 1, &number);
+    if (shape < 0x10000u) return;
+    args[0] = float_bits(x);
+    args[1] = float_bits(y);
+    args[2] = float_bits(MEMF(shape + 4) * ARROW_SIZE);
+    args[3] = float_bits(MEMF(shape + 8) * ARROW_SIZE);
+    args[4] = 0;
+    guest_call(sub_000F4380, shape, 5, args);
+}
+
+/* Our eleventh row, a row under the last one drawn at y (its label at
+ * label_x, right-aligned, as the game draws its labels). */
+static void draw_overlay_row(uint32_t screen, uint32_t font, float scale, float label_x, float y)
+{
+    uint32_t colour[4], args[4];
+    float red = 1.0f, green = 1.0f, blue = 1.0f;
+    int i;
+
+    y += row_pitch(screen);
+    for (i = 0; i < 4; i++) colour[i] = MEM32(TEXT_COLOUR + 4u * i);
+    if (s_overlay_row_current) { red = GOLD_R; green = GOLD_G; blue = GOLD_B; }
+    MEMF(TEXT_COLOUR + 4u) = red;
+    MEMF(TEXT_COLOUR + 8u) = green;
+    MEMF(TEXT_COLOUR + 12u) = blue;
+    args[0] = float_bits(scale); args[1] = float_bits(label_x); args[2] = float_bits(y);
+    args[3] = s_row_texts + ROW_OVERLAY_LABEL;
+    guest_call(sub_000C3110, font, 4, args);
+    args[1] = MEM32(LABEL_COLON_X); args[3] = LABEL_COLON;
+    guest_call(sub_000C30C0, font, 4, args);
+    if (s_overlay_row_current) {
+        uint32_t atlas = screen_atlas(screen);
+        if (atlas >= 0x10000u) {
+            draw_arrow(atlas, SHAPE_ARROW_LEFT, MEMF(VALUE_COLUMN_X) + ARROW_LEFT_X, y + 1.0f);
+            draw_arrow(atlas, SHAPE_ARROW_RIGHT, MEMF(VALUE_COLUMN_X) + ARROW_RIGHT_X, y + 1.0f);
+        }
+    }
+    for (i = 0; i < 4; i++) MEM32(TEXT_COLOUR + 4u * i) = colour[i];
+    draw_text_at(font, scale, MEMF(VALUE_COLUMN_X), y,
+                 s_row_texts + (s_overlay_on ? ROW_ON : ROW_OFF), 1.0f);
+}
+
+/* 0xC3110: draws a label, right-aligned. After one of our rows' labels, its
+ * value: "on" / "off" in the value column, white like the game's own
+ * values, or the playlist's name with the song playing under it, smaller,
+ * between the arrows. After the last row's label, our eleventh row. */
+void hook_draw_label_000C3110(void);
+void hook_draw_label_000C3110(void)
+{
+    uint32_t font = g_ecx;
+    float scale = bits_float(MEM32(g_esp + 4u)), x = bits_float(MEM32(g_esp + 8u));
+    float y = bits_float(MEM32(g_esp + 12u));
+    uint32_t text = MEM32(g_esp + 16u), screen = s_sound_screen_drawing;
+
+    sub_000C3110();
+
+    if (!s_row_texts) return;
+    if (screen) {                                  /* the last row's label: our eleventh row under it */
+        uint32_t count = MEM32(screen + OPTIONS_ROW_COUNT);
+        if (count > 0 && count <= OPTIONS_MAX_ROWS &&
+            text == MEM32(screen + OPTIONS_ROWS + (count - 1) * OPTIONS_ROW_SIZE + 0x14))
+            draw_overlay_row(screen, font, scale, x, y);
+    }
+    if (text == s_row_texts + ROW_LABEL) {
+        draw_text_at(font, scale, MEMF(VALUE_COLUMN_X), y,
+                     s_row_texts + (s_skip_on_restart ? ROW_ON : ROW_OFF), 1.0f);
+    } else if (text == s_row_texts + ROW_PLAYLIST_LABEL) {
+        update_playlist_texts();
+        draw_between_arrows(font, scale * PLAYLIST_NAME_SCALE, y - PLAYLIST_NAME_RAISE,
+                            s_row_texts + ROW_PLAYLIST_NAME, 1.0f);
+        if (MEM16(s_row_texts + ROW_SONG))
+            draw_between_arrows(font, scale * SONG_LINE_SCALE, y + SONG_LINE_BELOW,
+                                s_row_texts + ROW_SONG, SONG_LINE_BRIGHTNESS);
+    }
+}
+
+/* The sound options screen drawn last, and when (GetTickCount): its "back"
+ * prompt is drawn around it (0xD14F0). */
+static uint32_t s_drawing_screen;
+static DWORD    s_drawing_time;
+
+/* 0xD1F60: draws the pause menu's sound options. */
+void hook_sound_draw_000D1F60(void);
+void hook_sound_draw_000D1F60(void)
+{
+    uint32_t screen = g_ecx, middle = MEM32(LIST_MIDDLE_Y);
+    int ours = s_active && s_row_texts && screen >= 0x10000u && has_playlist_row(screen);
+
+    if (ours) {                                    /* eleven rows: up half a row */
+        s_sound_screen_drawing = screen;
+        MEMF(LIST_MIDDLE_Y) = bits_float(middle) - row_pitch(screen) * 0.5f;
+    }
+    sub_000D1F60();
+    MEM32(LIST_MIDDLE_Y) = middle;
+    s_sound_screen_drawing = 0;
+    if (ours) {
+        s_drawing_screen = screen;
+        s_drawing_time = GetTickCount();
+    }
+}
+
+/* 0xD06C0: a pause menu's prompt or list box (ecx: the box, its +8 the font,
+ * +0x68 its alpha; arguments taken off by the caller):
+ *   x, y, flags, title, texts[], count, current (gold, -1 none),
+ *   glyph shape (-1 none), scale, ?, ?, enabled[] (0: dimmed)
+ * After the sound options' "back", "accept" with the A glyph a line above
+ * it: white on the playlist row, dimmed on the others. */
+void hook_prompt_box_000D06C0(void);
+void hook_prompt_box_000D06C0(void)
+{
+    uint32_t args[12], screen = s_drawing_screen, box = g_ecx;
+    int i, is_back;
+
+    for (i = 0; i < 12; i++) args[i] = MEM32(g_esp + 4u + 4u * i);
+    sub_000D06C0();
+
+    if (!screen || !s_row_texts || GetTickCount() - s_drawing_time > 200) return;
+    is_back = args[5] == 1 && args[4] >= 0x10000u && label_is(MEM32(args[4]), "back");
+    if (!is_back) return;
+    MEM8(s_row_texts + ROW_ACCEPT_ENABLED) = on_playlist_row(screen) ? 1 : 0;
+    args[1] = float_bits(bits_float(args[1]) - ACCEPT_LINE_ABOVE);
+    args[4] = s_row_texts + ROW_ACCEPT_LIST;
+    args[7] = SHAPE_PROMPT_ACCEPT;
+    args[11] = s_row_texts + ROW_ACCEPT_ENABLED;
+    guest_call(sub_000D06C0, box, 12, args);
+}
+
+/* On the playlist row, A (Cross) skips to the next song (in a race). */
+static void skip_song_on_accept(uint32_t screen)
+{
+    if (s_place != PLACE_RACE || !(read_buttons(screen, 1) & BUTTONS_ACCEPT)) return;
+    guest_call(sub_0010E920, MEM32(AUDIO_MANAGER_PTR), 0, 0);
+    InterlockedExchange(&s_song_step, 1);
+    fprintf(stderr, "[MUSIC] pause menu: skip song\n");
+}
+
 /* 0xD2610: the pause menu's sound options, called through the menu's table.
  * Left / right on the song row steps the game's song (0x11A5D0 previous,
  * 0x11A600 next) and restarts its music (0x10F020). The game's music is
@@ -703,6 +1665,48 @@ void hook_pause_sound_000D2610(void)
     uint32_t mgr = MEM32(AUDIO_MANAGER_PTR);
     int count, before, after, forward;
 
+    uint32_t screen = g_ecx;
+    if (s_active && screen >= 0x10000u && s_row_texts && has_playlist_row(screen) &&
+        overlay_row_buttons(screen)) {
+        g_esp += 4;                                /* our eleventh row's buttons: 0xD2610 is not
+                                                      called, so its plain ret is done here */
+        return;
+    }
+    if (s_active && screen >= 0x10000u && s_row_texts) {
+        /* our row: the game moves its value; the setting follows and is saved */
+        uint32_t current = MEM32(screen + OPTIONS_CURRENT_ROW), row;
+        if (current < OPTIONS_MAX_ROWS) {
+            row = screen + OPTIONS_ROWS + current * OPTIONS_ROW_SIZE;
+            if (MEM32(row) == ROW_TYPE_PLAYLIST) {
+                uint32_t value_before = MEM32(row + 0x8);
+                skip_song_on_accept(screen);
+                sub_000D2610();
+                if (MEM32(row) == ROW_TYPE_PLAYLIST && MEM32(row + 0x8) != value_before) {
+                    int playlists[MAX_PLAYLISTS], n = jukebox_playlists(playlists, MAX_PLAYLISTS);
+                    uint32_t value = MEM32(row + 0x8);
+                    if (value < (uint32_t)n) {
+                        s_jukebox_page = playlists[value];
+                        build_playlist();
+                        update_playlist_texts();
+                        InterlockedExchange(&s_playlist_switched, 1);
+                        fprintf(stderr, "[MUSIC] pause menu: jukebox playlist \"%s\", %d songs\n",
+                                s_playlist_name, s_playlist_count);
+                        write_choices();
+                    }
+                }
+                return;
+            }
+            if (MEM32(row) == ROW_TYPE_SKIP_SONG) {
+                uint32_t value_before = MEM32(row + 0x8);
+                sub_000D2610();
+                if (MEM32(row) == ROW_TYPE_SKIP_SONG && MEM32(row + 0x8) != value_before) {
+                    s_skip_on_restart = MEM32(row + 0x8) != 0;
+                    save_skip_on_restart();
+                }
+                return;
+            }
+        }
+    }
     if (!s_active || s_place != PLACE_RACE || mgr < 0x10000u) {
         sub_000D2610();
         return;
@@ -727,11 +1731,131 @@ void hook_pause_sound_000D2610(void)
     fprintf(stderr, "[MUSIC] pause menu: %s song\n", forward ? "next" : "previous");
 
     /* the row shows the song it is going to, at once */
-    if (s_current_song >= 0) {
-        int song = (int)s_current_song + (forward ? 1 : -1);
-        song = (song + s_playlist_count) % s_playlist_count;
-        show_song_in_slot(mgr, after, song);
+    {
+        int song = (int)(forward ? s_song_after : s_song_before);
+        if (song >= 0 && song < s_playlist_count) show_song_in_slot(mgr, after, song);
     }
+}
+
+/* =========================================================================
+ * "Now playing": the song's name at the top of the race screen
+ * ========================================================================= */
+
+/* When a song starts in a race (the first one at the countdown, the next
+ * ones as they come, a skip in the pause menu), its name shows at the top
+ * of the player's view for a few seconds: "now playing" small and gold,
+ * then "Title - Artist" in white under it, in the race HUD's own font (the
+ * one 0xC6730 draws "1st" with: the app's +0x5C), fading in and out.
+ * Drawn after the race HUD (hud_anchor.c calls custommusic_now_playing
+ * after 0xC6730). The time counts only while it is drawn, so a pause holds
+ * it where it was. */
+#define APP_PTR               0x1E3C7Cu
+#define APP_HUD_FONT          0x5Cu
+#define NOW_LABEL_SCALE       0.55f
+#define NOW_SONG_SCALE        0.8f
+#define NOW_TOP               14.0f       /* from the top of the player's view */
+#define NOW_LINE_GAP          19.0f       /* the song's line under the label's */
+#define NOW_MAX_WIDTH         560.0f      /* longer names are made smaller */
+#define NOW_FADE_IN_MS        300
+#define NOW_HOLD_MS           4500
+#define NOW_FADE_OUT_MS       700
+#define NOW_LONGEST_FRAME_MS  100         /* a longer gap between draws (a pause) counts as this */
+#define NOW_GOLD_R            0.953f      /* the HUD's gold ("1st") */
+#define NOW_GOLD_G            0.730f
+#define NOW_GOLD_B            0.106f
+
+static int      s_now_song = -1;          /* the song shown (or last shown) */
+static uint32_t s_now_shown_ms;           /* how long it has been drawn */
+static DWORD    s_now_last_draw;
+
+/* Draws guest UTF-16 `text` at x, y in a colour with alpha (0xC2700). */
+static void draw_text_coloured(uint32_t font, float scale, float x, float y, uint32_t text,
+                               float alpha, float red, float green, float blue)
+{
+    uint32_t colour[4], args[5];
+    int i;
+
+    for (i = 0; i < 4; i++) colour[i] = MEM32(TEXT_COLOUR + 4u * i);
+    MEMF(TEXT_COLOUR + 0u) = alpha;
+    MEMF(TEXT_COLOUR + 4u) = red;
+    MEMF(TEXT_COLOUR + 8u) = green;
+    MEMF(TEXT_COLOUR + 12u) = blue;
+    args[0] = font; args[1] = float_bits(scale); args[2] = float_bits(x); args[3] = float_bits(y);
+    args[4] = text;
+    guest_call(sub_000C2700, font, 5, args);
+    for (i = 0; i < 4; i++) MEM32(TEXT_COLOUR + 4u * i) = colour[i];
+}
+
+/* Text centred on x, made smaller to fit NOW_MAX_WIDTH. */
+static void draw_centred(uint32_t font, float scale, float x, float y, uint32_t text,
+                         float alpha, float red, float green, float blue)
+{
+    float width = text_width(font, scale, text);
+    if (width > NOW_MAX_WIDTH) {
+        scale *= NOW_MAX_WIDTH / width;
+        width = text_width(font, scale, text);
+    }
+    draw_text_coloured(font, scale, x - width * 0.5f, y, text, alpha, red, green, blue);
+}
+
+/* The song's line, "Title - Artist", into the banner's text ('&' becomes
+ * "and": the game's fonts have no '&'). */
+static void put_now_playing_text(int song)
+{
+    char text[256], plain[256];
+    size_t i, n = 0;
+
+    text[0] = 0;
+    EnterCriticalSection(&s_playlist_lock);
+    if (song >= 0 && song < s_playlist_count) {
+        const MusicTrack *track = s_playlist[song];
+        if (track->artist[0]) snprintf(text, sizeof text, "%s - %s", track->title, track->artist);
+        else snprintf(text, sizeof text, "%s", track->title);
+    }
+    LeaveCriticalSection(&s_playlist_lock);
+    for (i = 0; text[i] && n + 4 < sizeof plain; i++) {
+        if (text[i] == '&') { memcpy(plain + n, "and", 3); n += 3; }
+        else plain[n++] = text[i];
+    }
+    plain[n] = 0;
+    put_utf16(s_row_texts + ROW_NOW_SONG, plain, NOW_SONG_LETTERS);
+}
+
+/* Called after the race HUD is drawn for a player (hud_anchor.c): the
+ * player's view at x, y in 640 x 480, `width` wide. Game thread. */
+void custommusic_now_playing(unsigned int player, float x, float y, float width)
+{
+    int song = (int)s_current_song;
+    uint32_t shown, app = MEM32(APP_PTR), font = app >= 0x10000u ? MEM32(app + APP_HUD_FONT) : 0;
+    DWORD now, step;
+    float alpha;
+
+    if (!s_active || !s_overlay_on || !s_race_running || song < 0 || font < 0x10000u || player != 0)
+        return;
+    if (!row_texts_ready()) return;
+
+    now = GetTickCount();
+    if (song != s_now_song) {                      /* a new song: from the start */
+        s_now_song = song;
+        s_now_shown_ms = 0;
+        s_now_last_draw = now;
+        put_now_playing_text(song);
+    }
+    step = now - s_now_last_draw;
+    s_now_last_draw = now;
+    s_now_shown_ms += step > NOW_LONGEST_FRAME_MS ? NOW_LONGEST_FRAME_MS : step;
+    shown = s_now_shown_ms;
+    if (shown >= NOW_FADE_IN_MS + NOW_HOLD_MS + NOW_FADE_OUT_MS) return;
+
+    if (shown < NOW_FADE_IN_MS) alpha = (float)shown / NOW_FADE_IN_MS;
+    else if (shown < NOW_FADE_IN_MS + NOW_HOLD_MS) alpha = 1.0f;
+    else alpha = 1.0f - (float)(shown - NOW_FADE_IN_MS - NOW_HOLD_MS) / NOW_FADE_OUT_MS;
+
+    x += width * 0.5f;
+    draw_centred(font, NOW_LABEL_SCALE, x, y + NOW_TOP, s_row_texts + ROW_NOW_LABEL,
+                 alpha, NOW_GOLD_R, NOW_GOLD_G, NOW_GOLD_B);
+    draw_centred(font, NOW_SONG_SCALE, x, y + NOW_TOP + NOW_LINE_GAP, s_row_texts + ROW_NOW_SONG,
+                 alpha, 1.0f, 1.0f, 1.0f);
 }
 
 void (*custommusic_lookup(unsigned int xbox_va))(void)
@@ -744,6 +1868,10 @@ void (*custommusic_lookup(unsigned int xbox_va))(void)
     if (xbox_va == 0x0011B150u) return hook_music_volume_0011B150;
     if (xbox_va == 0x0011D230u) return hook_stream_play_0011D230;
     if (xbox_va == 0x00115EE0u) return hook_audio_update_00115EE0;
+    if (xbox_va == 0x000DCF20u) return hook_sound_options_000DCF20;
+    if (xbox_va == 0x000C3110u) return hook_draw_label_000C3110;
+    if (xbox_va == 0x000D1F60u) return hook_sound_draw_000D1F60;    /* indirect only */
+    if (xbox_va == 0x000D06C0u) return hook_prompt_box_000D06C0;
     if (xbox_va == 0x0002CE53u) return hook_countdown_0002CE53;      /* indirect only */
     if (xbox_va == 0x0002CE6Au) return hook_race_0002CE6A;           /* indirect only */
     if (xbox_va == 0x0002CE81u) return hook_end_race_0002CE81;       /* indirect only */
@@ -773,26 +1901,40 @@ static float measure_song(const MusicTrack *track)
     return lufs < -69.0f ? 0.0f : lufs;              /* silent: leave it at the default */
 }
 
-/* Measures every song of the playlist once, in playlist order, so the first
- * songs are ready long before the first race. */
+/* Measures the songs that may play, once each: a song the Jukebox Editor
+ * previews first, then (with a custom playlist) the ticked songs of the
+ * ticked pages in playlist order, so the first songs are ready long before the first race. The
+ * ticks can change (the editor), so it looks again every half second. */
 static DWORD WINAPI loudness_thread(void *unused)
 {
-    int i;
     (void)unused;
-    for (i = 0; i < s_playlist_count; i++) {
-        const MusicTrack *track = s_playlist[i];
-        float lufs = measure_song(track);
-        s_song_lufs[i] = lufs;
-        if (lufs < 0.0f)
-            fprintf(stderr, "[MUSIC] loudness %.1f LUFS: %s\n", lufs, track->title);
+    while (s_ntracks > 0) {
+        LONG preview = s_preview;
+        int next = -1, n;
+        float lufs;
+
+        if (preview >= 0 && preview < s_ntracks && !s_track_measured[preview]) next = (int)preview;
+        for (n = 0; next < 0 && n < s_ntracks; n++)
+            if (s_active && !s_track_measured[n] && s_track_on[n] && s_page_on[s_track_page[n]]) next = n;
+        if (next < 0) {
+            Sleep(500);
+            continue;
+        }
+        lufs = measure_song(s_tracks[next]);
+        s_track_lufs[next] = lufs;
+        s_track_measured[next] = 1;
+        if (lufs < 0.0f) {
+            fprintf(stderr, "[MUSIC] loudness %.1f LUFS: %s\n", lufs, s_tracks[next]->title);
+            add_to_loudness_cache(next, lufs);
+        }
     }
     return 0;
 }
 
-/* The gain that brings playlist song `index` to the target loudness. */
-static float song_gain(int index)
+/* The gain that brings song `track` (a track number) to the target loudness. */
+static float track_gain(int track)
 {
-    float lufs = s_song_lufs ? s_song_lufs[index] : 0.0f;
+    float lufs = track >= 0 && track < s_ntracks ? s_track_lufs[track] : 0.0f;
     float db;
     if (lufs >= 0.0f) lufs = UNMEASURED_LUFS;        /* not measured (yet) */
     db = s_loudness - lufs;
@@ -808,12 +1950,18 @@ typedef struct {
     /* the song */
     MusicDecoder *song;            /* the song playing (any format), or NULL */
     int song_rate;
-    int current_song;              /* index in s_playlist of the song playing */
-    int next_song;                 /* index in s_playlist of the song after this one */
+    int *order;                    /* the playlist's songs (indices in s_playlist) in the order they play */
+    int order_count;
+    int order_shuffled;            /* the order is a random one */
+    uint32_t random;               /* for shuffling */
+    int current_song;              /* position in `order` of the song playing */
+    int next_song;                 /* position in `order` of the song after this one */
     float song_gain;               /* brings this song to the target loudness */
     MusicAir air;                  /* the in-the-air filter */
     float air_amount;              /* how far into the air the rider is, 0..1 */
     int failed_in_a_row;           /* songs that could not be opened, one after another */
+    LONG playlist_generation;      /* the playlist next_song counts in */
+    int previewing;                /* the Jukebox Editor's preview playing (a track number), -1 none */
 
     /* the voice */
     int voice_open;
@@ -843,35 +1991,96 @@ static void close_song(Player *p)
     p->draining = 0;
 }
 
-/* Opens the next playable song of the playlist. 1 if one is open. */
-static int open_next_song(Player *p)
+/* Opens song `track` (a track number) and sets up its gain and filters.
+ * 1 if it is open. */
+static int open_song(Player *p, int track)
 {
-    int tries;
-    close_song(p);
-    for (tries = 0; tries < s_playlist_count; tries++) {
-        int index = p->next_song;
-        const MusicTrack *track = s_playlist[index];
-        p->next_song = (p->next_song + 1) % s_playlist_count;
+    const MusicTrack *song = s_tracks[track];
 
-        p->song = music_decoder_open(track->path, track->format);
-        if (!p->song) {                               /* the reason is in the log */
-            fprintf(stderr, "[MUSIC] %s -- skipped\n", track->title);
-            continue;
-        }
-        p->song_rate = music_decoder_sample_rate(p->song);
-        p->song_gain = song_gain(index);
-        p->current_song = index;
-        InterlockedExchange(&s_current_song, index);
-        music_air_init(&p->air, p->song_rate, s_air_strength);
-        limiter_init(&p->limiter, p->song_rate, 2, LIMITER_CEILING, LIMITER_LOOKAHEAD_MS, LIMITER_RELEASE_MS);
-        fprintf(stderr, "[MUSIC] now playing: %s%s%s (.%s, %d Hz, %+.1f dB to %.0f LUFS)\n", track->title,
-                track->artist[0] ? " - " : "", track->artist,
-                musicpacks_format_name(track->format), p->song_rate,
-                20.0f * log10f(p->song_gain), s_loudness);
+    close_song(p);
+    p->song = music_decoder_open(song->path, song->format);
+    if (!p->song) {                                   /* the reason is in the log */
+        fprintf(stderr, "[MUSIC] %s -- can't be played\n", song->title);
+        return 0;
+    }
+    p->song_rate = music_decoder_sample_rate(p->song);
+    p->song_gain = track_gain(track);
+    music_air_init(&p->air, p->song_rate, s_air_strength);
+    limiter_init(&p->limiter, p->song_rate, 2, LIMITER_CEILING, LIMITER_LOOKAHEAD_MS, LIMITER_RELEASE_MS);
+    fprintf(stderr, "[MUSIC] %s: %s%s%s (.%s, %d Hz, %+.1f dB to %.0f LUFS)\n",
+            p->previewing >= 0 ? "preview" : "now playing", song->title,
+            song->artist[0] ? " - " : "", song->artist,
+            musicpacks_format_name(song->format), p->song_rate,
+            20.0f * log10f(p->song_gain), s_loudness);
+    return 1;
+}
+
+/* A random number below n (xorshift; n > 0). */
+static int random_below(Player *p, int n)
+{
+    p->random ^= p->random << 13;
+    p->random ^= p->random >> 17;
+    p->random ^= p->random << 5;
+    return (int)(p->random % (uint32_t)n);
+}
+
+/* The order the playlist plays in: as listed, or shuffled ("shuffle"). A new
+ * shuffle doesn't start with the song that just played. */
+static void make_order(Player *p, int last_played)
+{
+    int i;
+    free(p->order);
+    p->order = (int *)malloc(sizeof *p->order * (size_t)(s_playlist_count > 0 ? s_playlist_count : 1));
+    p->order_count = p->order ? s_playlist_count : 0;
+    for (i = 0; i < p->order_count; i++) p->order[i] = i;
+    p->order_shuffled = s_shuffle;
+    if (!s_shuffle) return;
+    for (i = p->order_count - 1; i > 0; i--) {
+        int j = random_below(p, i + 1), t = p->order[i];
+        p->order[i] = p->order[j];
+        p->order[j] = t;
+    }
+    if (p->order_count > 1 && p->order[0] == last_played) {
+        p->order[0] = p->order[1];
+        p->order[1] = last_played;
+    }
+}
+
+/* Opens the next playable song of the playlist. 1 if one is open. */
+static int open_next_song_locked(Player *p)
+{
+    int tries, n;
+    if (p->playlist_generation != s_playlist_generation || p->order_shuffled != s_shuffle) {
+        /* a new playlist (the editor, the pause menu), or the order changed */
+        p->playlist_generation = s_playlist_generation;
+        make_order(p, -1);
+        p->next_song = 0;
+        p->current_song = -1;
+    }
+    n = p->order_count;
+    for (tries = 0; tries < n; tries++) {
+        int position = p->next_song;
+        if (position == 0 && p->current_song >= 0 && p->order_shuffled)   /* round again: a new shuffle */
+            make_order(p, p->order[p->current_song]);
+        p->next_song = (position + 1) % n;
+        if (!open_song(p, s_playlist_track[p->order[position]])) continue;
+        p->current_song = position;
+        InterlockedExchange(&s_current_song, p->order[position]);
+        InterlockedExchange(&s_song_after, p->order[(position + 1) % n]);
+        InterlockedExchange(&s_song_before, p->order[(position - 1 + n) % n]);
         return 1;
     }
     fprintf(stderr, "[MUSIC] no song of \"%s\" can be played\n", s_playlist_name);
     return 0;
+}
+
+static int open_next_song(Player *p)
+{
+    int opened;
+    EnterCriticalSection(&s_playlist_lock);
+    opened = s_playlist_count > 0 && open_next_song_locked(p);
+    LeaveCriticalSection(&s_playlist_lock);
+    return opened;
 }
 
 /* How far into the air the rider is, 0..1, from the music player's own
@@ -1010,6 +2219,9 @@ static DWORD WINAPI player_thread(void *unused)
 
     memset(p, 0, sizeof *p);
     p->logged_state = 0xFFFFFFFFu;
+    p->current_song = -1;
+    p->previewing = -1;
+    p->random = (uint32_t)GetTickCount() | 1u;
 
     for (;;) {
         Place place = s_place;
@@ -1018,10 +2230,15 @@ static DWORD WINAPI player_thread(void *unused)
 
         /* menus <-> race, or the finish: fade out (then the next song, once
          * the next race counts down) */
-        if ((generation != p->generation || !s_race_running) && p->song && !p->switching)
+        if ((generation != p->generation || !s_race_running) && p->song && !p->switching &&
+            p->previewing < 0)
             p->switching = 1;
 
-        /* a restart: "skip song on track restart" moves on to the next song;
+        /* the Jukebox Editor's preview stopped or changed: fade it out */
+        if (p->previewing >= 0 && s_preview != p->previewing && p->song && !p->switching)
+            p->switching = 1;
+
+        /* a restart: "skip song on restart" moves on to the next song;
          * without it, a song still playing carries on, and one stopped at
          * the finish starts again from its beginning */
         if (InterlockedExchange(&s_restarted, 0)) {
@@ -1032,12 +2249,18 @@ static DWORD WINAPI player_thread(void *unused)
             }
         }
 
+        /* the pause menu's "jukebox playlist": fade out, then the new playlist's first song */
+        if (InterlockedExchange(&s_playlist_switched, 0) && p->song && place == PLACE_RACE) {
+            p->switching = 1;
+            p->play_in_pause = 1;                 /* it plays, paused or not */
+        }
+
         /* the pause menu's song row: fade out, then the next or previous song */
         {
             LONG step = InterlockedExchange(&s_song_step, 0);
             if (step && p->song && place == PLACE_RACE) {
                 if (step < 0)
-                    p->next_song = (p->current_song - 1 + s_playlist_count) % s_playlist_count;
+                    p->next_song = (p->current_song - 1 + p->order_count) % p->order_count;
                 p->switching = 1;
                 p->play_in_pause = 1;             /* the new song plays, paused or not */
             }
@@ -1047,17 +2270,35 @@ static DWORD WINAPI player_thread(void *unused)
             xa2_music_flush();
             p->switching = 0;
         }
+        if (!p->song && !p->switching && p->previewing >= 0) {
+            /* the preview has ended (played to its end, or faded out) */
+            InterlockedCompareExchange(&s_preview, -1, p->previewing);
+            p->previewing = -1;
+        }
+        if (!p->song && !p->switching && s_preview >= 0 && !s_race_running) {
+            /* the Jukebox Editor's preview (custommusic_preview), in the menus */
+            p->previewing = (int)s_preview;
+            if (!open_song(p, p->previewing)) {
+                InterlockedCompareExchange(&s_preview, -1, p->previewing);
+                p->previewing = -1;
+                Sleep(5);
+                continue;
+            }
+            p->gain = 0.0f;
+        }
         if (!p->song && !p->switching) {
             p->generation = generation;
             /* songs play in races only, from the countdown on: the menus and
              * the course preview keep the game's own sound */
-            if (place != PLACE_RACE || !s_race_running) {
+            if (!s_active || s_playlist_count == 0 || place != PLACE_RACE || !s_race_running) {
                 Sleep(5);
                 continue;
             }
             if (!open_next_song(p)) {
                 if (++p->failed_in_a_row >= 2) {
                     fprintf(stderr, "[MUSIC] giving up: nothing in the playlist plays\n");
+                    s_active = 0;
+                    s_player_running = 0;
                     return 0;
                 }
                 Sleep(1000);
@@ -1081,7 +2322,10 @@ static DWORD WINAPI player_thread(void *unused)
         }
 
         p->air_amount = place == PLACE_RACE && s_race_running ? game_air_amount() : 0.0f;
-        target = p->switching ? 0.0f : game_music_volume(p, place);
+        if (p->previewing >= 0)                   /* the preview: at the menus' music volume */
+            target = p->switching ? 0.0f : game_music_volume(p, PLACE_MENUS);
+        else
+            target = p->switching ? 0.0f : game_music_volume(p, place);
         if (p->paused && !p->play_in_pause) target = 0.0f;
         if (s_jukebox_playing) target = 0.0f;      /* the game's other music is on */
         /* a slow fade while going to or coming back from a jukebox song */
@@ -1106,4 +2350,84 @@ static DWORD WINAPI player_thread(void *unused)
 
         Sleep(5);
     }
+}
+
+/* =========================================================================
+ * 5. The Jukebox Editor's ticks and preview (custommusic.h; game thread)
+ * ========================================================================= */
+
+int custommusic_page_count(void) { return s_npages; }
+
+const MusicPack *custommusic_page(int page)
+{
+    return page >= 0 && page < s_npages ? s_page[page] : NULL;
+}
+
+static int song_number(int page, int song)
+{
+    if (page < 0 || page >= s_npages || song < 0 || song >= s_page[page]->ntracks) return -1;
+    return s_page_first[page] + song;
+}
+
+int custommusic_page_ticked(int page)
+{
+    return page >= 0 && page < s_npages && s_page_on[page];
+}
+
+void custommusic_tick_page(int page, int on)
+{
+    if (page >= 0 && page < s_npages) s_page_on[page] = (unsigned char)(on != 0);
+}
+
+int custommusic_song_ticked(int page, int song)
+{
+    int n = song_number(page, song);
+    return n >= 0 && s_track_on[n];
+}
+
+void custommusic_tick_song(int page, int song, int on)
+{
+    int n = song_number(page, song);
+    if (n >= 0) s_track_on[n] = (unsigned char)(on != 0);
+}
+
+int custommusic_shuffle(void) { return s_shuffle; }
+void custommusic_set_shuffle(int on) { s_shuffle = on != 0; }
+
+int custommusic_skip_on_restart(void) { return s_skip_on_restart; }
+void custommusic_set_skip_on_restart(int on) { s_skip_on_restart = on != 0; }
+
+void custommusic_save_choices(void)
+{
+    apply_playlist();
+    write_choices();
+}
+
+/* The game's music steps aside while a preview plays: held at 0 as in a
+ * race (MUSICLEVEL and the music player's volume), given back after. */
+void custommusic_preview(int page, int song)
+{
+    int n = song_number(page, song);
+
+    if (n >= 0) {
+        start_threads();
+        if (!s_preview_silenced) {
+            s_music_level[PLACE_MENUS] = clamp_volume(MEMF(LEVEL_MUSIC));
+            s_held_music_level = MEMF(LEVEL_MUSIC);
+            MEMF(LEVEL_MUSIC) = 0.0f;
+            s_preview_silenced = 1;
+            push_music_volume();
+        }
+    } else if (s_preview_silenced) {
+        s_preview_silenced = 0;
+        restore_game_music();
+    }
+    InterlockedExchange(&s_preview, n);
+}
+
+int custommusic_preview_playing(int page, int song)
+{
+    LONG now = s_preview;
+    if (page < 0) return now >= 0;
+    return now >= 0 && now == song_number(page, song);
 }

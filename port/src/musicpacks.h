@@ -40,7 +40,8 @@ extern "C" {
 #endif
 
 typedef enum {
-    MUSIC_BIK, MUSIC_OGG, MUSIC_MP3, MUSIC_FLAC, MUSIC_WAV, MUSIC_N_FORMATS
+    MUSIC_BIK, MUSIC_OGG, MUSIC_MP3, MUSIC_FLAC, MUSIC_WAV, MUSIC_N_FORMATS,
+    MUSIC_GAME_SONG = MUSIC_N_FORMATS   /* not a file: one of the game's own songs (music_jukebox.h) */
 } MusicFormat;
 
 typedef struct MusicTrack {
@@ -55,6 +56,8 @@ typedef struct MusicTrack {
     char *game_logo;     /* kept for later */
     MusicFormat format;
     int listed;          /* 1: in pack.ini / pack.json, 0: found in the folder */
+    float loudness;      /* LUFS, from the description's "loudness" (pack.ini
+                            loudness=, pack.json number); 0: not given, measured */
 } MusicTrack;
 
 typedef struct MusicPack {
@@ -79,6 +82,13 @@ int  musicpacks_scan(MusicLibrary *library, const char *root);
 void musicpacks_free(MusicLibrary *library);
 
 const char *musicpacks_format_name(MusicFormat format);
+
+/* The game's own songs as a pack (custommusic.c), from a pack.json text whose
+ * "file"s are the songs' names in jukebox.big ("adamsrevenge"): each track's
+ * path is "data\audio\<file>", its format MUSIC_GAME_SONG, its key
+ * "<folder>/<file>". Returns 1 if it has songs. Free with musicpacks_free_pack. */
+int  musicpacks_game_pack(MusicPack *pack, const char *folder, const char *json_text);
+void musicpacks_free_pack(MusicPack *pack);
 
 /* Opens a file for reading by its UTF-8 path (on Windows through the wide
  * API, so accented and non-Latin names work). NULL if it can't be opened. */

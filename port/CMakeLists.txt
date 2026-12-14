@@ -177,11 +177,13 @@ if(SSX_PS2_BUTTONS)
     endforeach()
     list(APPEND SSX_BTNICON_FILES ${SSX_BTNICONS_PS2})
 endif()
+# The game's own songs: titles, artists and genres (custommusic.c), built into the exe.
+set(SSX_TRICKY_SONGS "${CMAKE_CURRENT_SOURCE_DIR}/assets/music/ssx_tricky.json")
 # The version resource (src/version_info.rc, numbers in src/version.h).
 set(SSX_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/src")
 configure_file(src/ssx_recomp.rc.in "${CMAKE_CURRENT_BINARY_DIR}/ssx_recomp.rc" @ONLY)
 set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/ssx_recomp.rc" PROPERTIES
-    OBJECT_DEPENDS "${SSX_APP_ICON};${SSX_HDTEX_INDEX};${SSX_BTNICON_FILES};${SSX_SRC_DIR}/version.h;${SSX_SRC_DIR}/version_info.rc")
+    OBJECT_DEPENDS "${SSX_APP_ICON};${SSX_HDTEX_INDEX};${SSX_TRICKY_SONGS};${SSX_BTNICON_FILES};${SSX_SRC_DIR}/version.h;${SSX_SRC_DIR}/version_info.rc")
 
 set(GAME_SOURCES
     src/main.c
@@ -209,7 +211,9 @@ set(GAME_SOURCES
     src/custommaps.c
     src/customtextures.c
     src/custommusic.c
+    src/jukeboxeditor.c
     src/musicpacks.c
+    src/music_jukebox.c
     src/bink_audio.c
     src/music_limiter.c
     src/music_loudness.c

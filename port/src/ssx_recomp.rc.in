@@ -19,6 +19,8 @@ CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "@SSX_MANIFEST@"
 /* The HD texture index (hashes and file names, no picture), read
  * when the player turns HD textures on with their own pack. */
 HDTEX_INDEX RCDATA "@SSX_HDTEX_INDEX@"
+/* The game's own songs for the Jukebox Editor and custom playlists (custommusic.c). */
+SSX_TRICKY_SONGS RCDATA "@SSX_TRICKY_SONGS@"
 
 /* Button icons (nv2a_btnicons.c): CC0 drawings, see assets/btnicons/juliocacko/License.txt,
  * and the PlayStation D-pad drawn for this fork (assets/btnicons/drawn/draw_ps_dpad.py). */

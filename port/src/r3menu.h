@@ -35,6 +35,11 @@ void r3menu_set_text(uint32_t w, uint32_t str);
 /* Shows the screen's prompts of `mask` (R3MENU_SCREEN_PROMPTS, or
  * R3MENU_LIST_PROMPTS while a list is open). */
 void r3menu_show_prompts(uint32_t self, uint32_t mask);
+/* The screen's prompt row `bit` gets glyph `shape` (a shape of the menus'
+ * set) and the text of string id `id`; 0 when the screen has no such row. */
+int r3menu_set_prompt(uint32_t self, uint32_t bit, uint32_t shape, uint32_t id);
+/* The text widget of the screen's prompt row `bit` (e.g. 0x2, "select"), 0 if none. */
+uint32_t r3menu_prompt_text(uint32_t self, uint32_t bit);
 /* Draws the list in place of text widget `w` (from its draw): n rows,
  * title(i, ctx) each, the one at `cursor` gold, at most rows_max at once
  * from *top (kept in view), centred on x = cx; foot1 / foot2 (or NULL)

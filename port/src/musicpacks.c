@@ -356,6 +356,7 @@ static const char *const k_format_extension[MUSIC_N_FORMATS] = { "bik", "ogg", "
 
 const char *musicpacks_format_name(MusicFormat format)
 {
+    if (format == MUSIC_GAME_SONG) return "jukebox.big";
     if ((unsigned)format >= MUSIC_N_FORMATS) return "?";
     return k_format_extension[format];
 }
@@ -623,8 +624,9 @@ static int parse_ini(const char *text, IniSection **sections_out)
 }
 
 /* -------------------------------------------------------------------------
- * pack.json -- a small JSON reader: just objects, arrays and strings. Numbers,
- * true, false and null are read past and ignored (a pack has no use for them).
+ * pack.json -- a small JSON reader: objects, arrays and strings. Numbers,
+ * true, false and null are kept as their text (JSON_OTHER); only a track's
+ * "loudness" number is used.
  * ------------------------------------------------------------------------- */
 
 typedef enum { JSON_OTHER, JSON_STRING, JSON_OBJECT, JSON_ARRAY } JsonType;
@@ -795,11 +797,15 @@ static const char *parse_json_value(const char *p, JsonValue *value, int depth)
         }
     }
 
-    /* a number, true, false or null: skip it */
+    /* a number, true, false or null: kept as its text */
     if (*p == 0) return NULL;
-    while (*p && *p != ',' && *p != '}' && *p != ']' &&
-           *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') {
-        p++;
+    {
+        const char *start = p;
+        while (*p && *p != ',' && *p != '}' && *p != ']' &&
+               *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n') {
+            p++;
+        }
+        value->string = copy_n(start, (size_t)(p - start));
     }
     return p;
 }
@@ -864,6 +870,17 @@ static void copy_json_members(IniSection *section, const JsonValue *object,
     }
 }
 
+/* A track's "loudness" (a number, LUFS) as the section's "loudness" text. */
+static void copy_json_loudness(IniSection *section, const JsonValue *track)
+{
+    int i;
+    for (i = 0; i < track->count; i++) {
+        if (compare_nocase(track->keys[i], "loudness") == 0 && track->items[i].type == JSON_OTHER &&
+            track->items[i].string)
+            section_add(section, "loudness", track->items[i].string);
+    }
+}
+
 /* pack.json as the sections pack.ini would have: [PackInfo] first, then one
  * section per track, named by its "file". Returns -1 for broken JSON. */
 static int parse_pack_json(const char *text, IniSection **sections_out)
@@ -897,6 +914,7 @@ static int parse_pack_json(const char *text, IniSection **sections_out)
         if (!file || !*file) continue;
         sections[count].name = copy_str(file);
         copy_json_members(&sections[count], track, k_track_names, COUNT_OF(k_track_names));
+        copy_json_loudness(&sections[count], track);
         count++;
     }
 
@@ -987,6 +1005,7 @@ static int add_track(MusicLibrary *library, MusicPack *pack, const SongFile *son
     track->game_logo = copy_str(value_or_empty(section, "game_logo"));
     track->format = song->format;
     track->listed = (section != NULL);
+    track->loudness = (float)atof(value_or_empty(section, "loudness"));
 
     if (!track->key || !track->title || !track->artist || !track->genre ||
         !track->album || !track->album_art || !track->game_logo) {
@@ -995,6 +1014,69 @@ static int add_track(MusicLibrary *library, MusicPack *pack, const SongFile *son
     }
     pack->ntracks++;
     return 1;
+}
+
+static int fill_pack_info(MusicPack *pack, const IniSection *sections, int section_count);
+
+/* Adds one of the game's own songs (`section`, named by its file in
+ * jukebox.big) as the pack's next track. Returns 1 if added. */
+static int add_game_track(MusicPack *pack, const IniSection *section)
+{
+    MusicTrack *grown, *track;
+    const char *title = value_or_empty(section, "track_title");
+
+    if (pack->ntracks >= MAX_TRACKS_PER_PACK) return 0;
+    grown = (MusicTrack *)realloc(pack->tracks, sizeof(MusicTrack) * (size_t)(pack->ntracks + 1));
+    if (!grown) return 0;
+    pack->tracks = grown;
+    track = &pack->tracks[pack->ntracks];
+    memset(track, 0, sizeof *track);
+
+    track->path = concat3("data\\audio", "\\", section->name);
+    track->key = concat3(pack->folder, "/", section->name);
+    track->title = copy_str(*title ? title : section->name);
+    track->artist = copy_str(value_or_empty(section, "band"));
+    track->genre = copy_str(value_or_empty(section, "genre"));
+    track->album = copy_str(value_or_empty(section, "album"));
+    track->album_art = copy_str("");
+    track->game_logo = copy_str("");
+    track->format = MUSIC_GAME_SONG;
+    track->listed = 1;
+    track->loudness = (float)atof(value_or_empty(section, "loudness"));
+    if (!track->path || !track->key || !track->title || !track->artist || !track->genre ||
+        !track->album || !track->album_art || !track->game_logo) {
+        free_track(track);
+        return 0;
+    }
+    pack->ntracks++;
+    return 1;
+}
+
+int musicpacks_game_pack(MusicPack *pack, const char *folder, const char *json_text)
+{
+    IniSection *sections = NULL;
+    int count, i;
+
+    memset(pack, 0, sizeof *pack);
+    count = parse_pack_json(json_text, &sections);
+    if (count < 0) return 0;
+    pack->folder = copy_str(folder);
+    pack->dir = copy_str("");
+    pack->source = "pack.json";
+    if (!pack->folder || !pack->dir || !fill_pack_info(pack, sections, count)) {
+        free_sections(sections, count);
+        free_pack(pack);
+        return 0;
+    }
+    for (i = 0; i < count; i++)
+        if (compare_nocase(sections[i].name, "PackInfo") != 0) add_game_track(pack, &sections[i]);
+    free_sections(sections, count);
+    return pack->ntracks > 0;
+}
+
+void musicpacks_free_pack(MusicPack *pack)
+{
+    free_pack(pack);
 }
 
 /* Reads pack.ini, else pack.json. Sets pack->source; returns the section

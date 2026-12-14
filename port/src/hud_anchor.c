@@ -11,6 +11,7 @@
 #include "hud_anchor.h"
 #include "../../xboxrecomp/src/kernel/xbox_logstats.h"
 #include "aspect.h"
+#include "custommusic.h"
 
 void sub_000C6730(void);    /* HUD_DrawRaceOverlay (thiscall, ret 20) */
 void sub_000C44E0(void);    /* HUD_DrawWorldSpaceMarkers (thiscall, ret 20) */
@@ -342,7 +343,16 @@ static void hud_call(void (*body)(void), int has_view)
     }
 }
 
-void hook_hud_000C6730(void) { hud_call(sub_000C6730, 1); }
+/* The race HUD of a player (rider, y, x, width, height), then custom
+ * music's "now playing" over it (custommusic.c). */
+void hook_hud_000C6730(void)
+{
+    uint32_t player = MEM32(g_esp + 4u);
+    float y = MEMF(g_esp + 8u), x = MEMF(g_esp + 12u), width = MEMF(g_esp + 16u);
+    hud_call(sub_000C6730, 1);
+    if (!(width > 1.0f && width <= 2048.0f && x >= 0.0f && y >= 0.0f)) { x = 0.0f; y = 0.0f; width = 640.0f; }
+    custommusic_now_playing(player, x, y, width);
+}
 void hook_hud_000C44E0(void) { hud_call(sub_000C44E0, 1); }
 /* The race HUD's methods called since the last RenderFrame started (H1): the
  * image that RenderFrame draws shows the race HUD (the HD HUD's font gate,

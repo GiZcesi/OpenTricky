@@ -3,12 +3,15 @@
  *
  * Which music plays
  *   custom_music_choices.json, beside the saves (like custom_texture_choices.json):
+ *       { "playlist": "Custom", "packs": [...], "game_songs": true,
+ *         "songs_off": [...] }             the Jukebox Editor's ticks: the
+ *                                          ticked songs of the ticked packs,
+ *                                          the game's own songs mixed in
  *       { "playlist": "<pack folder>" }    one pack, e.g. "ssx_reboot_tracks"
- *       { "playlist": "Mixed" }            every pack (the original songs join later)
+ *       { "playlist": "Mixed" }            every pack
  *       { "playlist": "SSX Tricky" }       the game's own music (also: no file)
- *   XBOX_MUSIC_PLAYLIST, when set, wins over the file (for testing).
- *   The Playlist Editor screen will write this file; until it exists it is
- *   written by hand.
+ *   The Jukebox Editor (Options) writes this file. XBOX_MUSIC_PLAYLIST, when
+ *   set, wins over its "playlist" (for testing).
  *
  * Where it plays
  *   In races only. The boot (intros included) and the menus keep the game's
@@ -58,5 +61,37 @@
 
 void custommusic_init(void);
 void (*custommusic_lookup(unsigned int xbox_va))(void);
+
+/* For the Jukebox Editor (jukeboxeditor.h). Its pages: 0 is "SSX Tricky"
+ * (the game's own songs, from jukebox.big), n the pack n - 1. Each page and
+ * song has a tick; the ticked songs of the ticked pages make the playlist
+ * when a pack is ticked ("SSX Tricky" alone is the game's own music, as
+ * shipped). Game thread only. */
+struct MusicPack;
+int  custommusic_page_count(void);
+const struct MusicPack *custommusic_page(int page);   /* its name and songs */
+int  custommusic_page_ticked(int page);
+void custommusic_tick_page(int page, int on);
+int  custommusic_song_ticked(int page, int song);
+void custommusic_tick_song(int page, int song, int on);
+/* "shuffle": the playlist plays in a random order (Triangle in the editor). */
+int  custommusic_shuffle(void);
+void custommusic_set_shuffle(int on);
+/* "skip song on restart" (the pause menu's sound options). */
+/* "Now playing" at the top of the race screen, after the race HUD is drawn
+ * for a player (hud_anchor.c): the player and its view. */
+void custommusic_now_playing(unsigned int player, float x, float y, float width);
+
+int  custommusic_skip_on_restart(void);
+void custommusic_set_skip_on_restart(int on);
+/* Makes the playlist from the ticks (custom music plays from the next race)
+ * and saves everything to custom_music_choices.json. */
+void custommusic_save_choices(void);
+
+/* Plays a page's song in the menus, the game's music stepping aside;
+ * page -1 stops it. A preview stops by itself at the song's end. */
+void custommusic_preview(int page, int song);
+/* 1 while that song is previewed (page -1: any song). */
+int  custommusic_preview_playing(int page, int song);
 
 #endif

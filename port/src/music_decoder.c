@@ -8,7 +8,8 @@
  *   .mp3  dr_mp3       (David Reid)
  *   .flac dr_flac      (David Reid)
  *   .wav  dr_wav       (David Reid)
- * and .bik is our own bink_audio.c. Each is used the same way here: open
+ * and .bik is our own bink_audio.c; the game's own songs (MUSIC_GAME_SONG)
+ * come from jukebox.big through music_jukebox.c. Each is used the same way here: open
  * the file, read float frames in the song's own channel count, then turn
  * them into stereo.
  */
@@ -19,6 +20,7 @@
 #include <string.h>
 
 #include "bink_audio.h"
+#include "music_jukebox.h"
 #include "third_party/dr_mp3.h"
 #include "third_party/dr_flac.h"
 #include "third_party/dr_wav.h"
@@ -42,6 +44,7 @@ struct MusicDecoder {
     drmp3 mp3;
     drflac *flac;
     drwav wav;
+    JukeboxSong *jukebox;
 
     float *buffer;              /* READ_CHUNK_FRAMES frames in the file's channel count */
 };
@@ -164,13 +167,23 @@ MusicDecoder *music_decoder_open(const char *path, MusicFormat format)
     if (!song) return NULL;
     song->format = format;
 
-    song->file = musicpacks_fopen(path);
-    if (!song->file) {
-        fprintf(stderr, "[MUSIC] %s: the file can't be opened\n", path);
-        free(song);
-        return NULL;
+    if (format == MUSIC_GAME_SONG) {               /* not a file: a song in jukebox.big */
+        song->jukebox = music_jukebox_open(path);
+        if (!song->jukebox) {
+            free(song);
+            return NULL;
+        }
+        song->sample_rate = music_jukebox_sample_rate(song->jukebox);
+        song->channels = music_jukebox_channels(song->jukebox);
+    } else {
+        song->file = musicpacks_fopen(path);
+        if (!song->file) {
+            fprintf(stderr, "[MUSIC] %s: the file can't be opened\n", path);
+            free(song);
+            return NULL;
+        }
     }
-    if (!open_by_format(song, path)) {
+    if (format != MUSIC_GAME_SONG && !open_by_format(song, path)) {
         fprintf(stderr, "[MUSIC] %s: not a playable .%s song\n", path, musicpacks_format_name(format));
         music_decoder_close(song);
         return NULL;
@@ -207,6 +220,7 @@ static int read_raw(MusicDecoder *song, int frames)
     case MUSIC_MP3:  return (int)drmp3_read_pcm_frames_f32(&song->mp3, (drmp3_uint64)frames, song->buffer);
     case MUSIC_FLAC: return (int)drflac_read_pcm_frames_f32(song->flac, (drflac_uint64)frames, song->buffer);
     case MUSIC_WAV:  return (int)drwav_read_pcm_frames_f32(&song->wav, (drwav_uint64)frames, song->buffer);
+    case MUSIC_GAME_SONG: return music_jukebox_read(song->jukebox, song->buffer, frames);
     default:         return -1;
     }
 }
@@ -245,6 +259,7 @@ void music_decoder_close(MusicDecoder *song)
     if (song->format == MUSIC_MP3 && song->mp3.onRead) drmp3_uninit(&song->mp3);
     if (song->flac) drflac_close(song->flac);
     if (song->format == MUSIC_WAV && song->wav.onRead) drwav_uninit(&song->wav);
+    if (song->jukebox) music_jukebox_close(song->jukebox);
     if (song->file) fclose(song->file);
     free(song->buffer);
     free(song);

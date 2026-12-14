@@ -58,6 +58,7 @@
 #include "kernel/xbox_file_hook.h"
 #include "controls.h"
 #include "custommaps.h"
+#include "jukeboxeditor.h"
 #include "r3menu.h"
 #include "customtextures.h"
 
@@ -741,7 +742,12 @@ static uint32_t s_prompt_row;     /* the row showing "custom maps", 0 none */
 void hook_loc_0014FEC0(void);
 void hook_loc_0014FEC0(void)
 {
-    uint32_t id = MEM32(g_esp + 8u);
+    uint32_t id = MEM32(g_esp + 8u), text;
+    if ((text = jukeboxeditor_text(id)) != 0) {     /* the Jukebox Editor's texts */
+        g_eax = text;
+        g_esp += 4;
+        return;
+    }
     if (s_gbuf && (id == ID_PROMPT || id == ID_DESC)) {
         g_eax = s_gbuf + (id == ID_PROMPT ? GBUF_PROMPT : GBUF_DESC);
         g_esp += 4;                                 /* cdecl: plain ret */
@@ -808,6 +814,7 @@ void hook_mkprompts_00086170(void)
     if (s_n > 0 && mode_allowed() && MEM32(self) == VENUE_VTABLE && MEM32(g_esp + 4u) == VENUE_PROMPTS)
         MEM32(g_esp + 4u) = VENUE_PROMPTS | PROMPT_BIT;
     customtextures_mkprompts(self, g_esp + 4u);   /* the outfit and board screens */
+    jukeboxeditor_mkprompts(self, g_esp + 4u);    /* the Options menu (jukeboxeditor.c) */
     g_ecx = self;
     sub_00086170();
 }
@@ -837,6 +844,8 @@ void hook_prompts_00085000(void)
         s_open = 0;
         /* The outfit and board screens get their own R3 prompt (customtextures.c). */
         customtextures_prompts(self, g_esp + 4u);
+        /* The Jukebox Editor's prompts (jukeboxeditor.c). */
+        jukeboxeditor_prompts(self, g_esp + 4u);
     }
     g_ecx = self;
     sub_00085000();
@@ -1323,6 +1332,11 @@ void hook_tdraw_000A68B0(void);
 void hook_tdraw_000A68B0(void)
 {
     uint32_t self = g_ecx;
+    if (jukeboxeditor_draw(self)) {         /* the Jukebox Editor (jukeboxeditor.c) */
+        g_ecx = self;
+        g_esp += 4;
+        return;
+    }
     if (customtextures_draw(self)) {        /* a texture mods' list (customtextures.c) */
         g_ecx = self;
         g_esp += 4;
@@ -1425,6 +1439,10 @@ void hook_update_00085D50(void)
     Keys k;
     int l3e, ae, be, v;
 
+    if (jukeboxeditor_update(self)) {       /* the Jukebox Editor is open (jukeboxeditor.c) */
+        g_esp += 4;
+        return;
+    }
     if (customtextures_screen(self)) {      /* the outfit and board screens: their own R3 lists */
         if (customtextures_update(self)) { g_esp += 4; return; }
         g_ecx = self;
@@ -1793,6 +1811,24 @@ void r3menu_move_sound(uint32_t self) { move_sound(self); }
 void r3menu_set_text(uint32_t w, uint32_t str) { vcall1(w, 0xA8u, str); }
 void r3menu_show_prompts(uint32_t self, uint32_t mask) { guest_this1(hook_prompts_00085000, self, mask); }
 
+int r3menu_set_prompt(uint32_t self, uint32_t bit, uint32_t shape, uint32_t id)
+{
+    uint32_t row;
+    if (!gbuf_ready()) return 0;          /* prompt_set needs it to make the text white */
+    row = prompt_row(self, bit);
+    if (!row) return 0;
+    prompt_set(row, shape, id);
+    return 1;
+}
+
+uint32_t r3menu_prompt_text(uint32_t self, uint32_t bit)
+{
+    uint32_t row = prompt_row(self, bit), text;
+    if (!row) return 0;
+    text = MEM32(row + 0xF0u);
+    return text >= 0x10000u ? text : 0;
+}
+
 /* As prompt_custom, with another text (at most 19 letters). */
 int r3menu_prompt(uint32_t self, const char *text)
 {
@@ -1808,13 +1844,14 @@ int r3menu_prompt(uint32_t self, const char *text)
 
 void (*custommaps_lookup(unsigned int xbox_va))(void)
 {
-    if (s_n <= 0 && customtextures_count() <= 0) return 0;
-    /* Shared with the texture mods' R3 lists (customtextures.c). */
+    /* Shared with the texture mods' R3 lists (customtextures.c) and the
+     * Jukebox Editor (jukeboxeditor.c), which is always there. */
     if (xbox_va == 0x00085D50u) return hook_update_00085D50;
     if (xbox_va == 0x00085000u) return hook_prompts_00085000;
     if (xbox_va == 0x00086170u) return hook_mkprompts_00086170;
     if (xbox_va == 0x0014FEC0u) return hook_loc_0014FEC0;
     if (xbox_va == 0x000A68B0u) return hook_tdraw_000A68B0;
+    if (s_n <= 0 && customtextures_count() <= 0) return 0;
     /* A rider put together: character models (customtextures.c). */
     if (xbox_va == 0x00106C70u) return hook_charload_00106C70;
     if (xbox_va == 0x001073D0u) return hook_apply_001073D0;
