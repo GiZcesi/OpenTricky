@@ -156,6 +156,7 @@ PASSES=(
   "fork_ringget|$PY \"$FORK/fix_ringget.py\" \"$GEN\""
   "fork_widetemp|$PY \"$FORK/fix_widetemp.py\" \"$GEN\""
   "fork_pushorder|$PY \"$FORK/fix_pushorder.py\" \"$GEN\""
+  "fork_hudreads|$PY \"$FORK/fix_hudreads.py\" \"$GEN\""
 )
 i=0
 for p in "${PASSES[@]}"; do

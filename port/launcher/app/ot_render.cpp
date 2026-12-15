@@ -110,6 +110,7 @@ Rml::TextureHandle OtRenderInterface::LoadTexture(Rml::Vector2i &dimensions, con
     return upload(this, p, dimensions);
 }
 
+
 /* ── Log ───────────────────────────────────────────────────────────── */
 
 bool OtSystemInterface::LogMessage(Rml::Log::Type type, const Rml::String &message)

@@ -2,6 +2,45 @@
 
 All notable changes to OpenTricky. Versions follow [Semantic Versioning](https://semver.org/); `-unstable` marked the test releases before 0.1.4, the first stable one.
 
+## [0.1.7] — 2026-12-15
+
+Online play, in public beta, and a steadier offline game. You can race other riders in rooms of up to 6, sign in with Discord (or join a friend's room as a guest), choose each rider's outfit, board and colours or wear your own designs in the new Workshop, and set records on every track's Time Challenge and Showoff leaderboards. Offline, the game's simulation is unchanged: a lamp's halo no longer shows through the scenery above 60 FPS, and a rare loop in the sound engine is stopped. The beta's leaderboards will be reset when online leaves beta.
+
+### Added
+- **Online, in public beta** (the launcher's *Online* switch carries a *Beta* label):
+  - **Account**: sign in with Discord (OpenTricky asks only for your basic identity: never your e-mail, servers or friends), stay signed in for 7 days, change your rider name (once every 30 days), or join a friend's room as a guest with its code and a name, without an account. Only the latest version is accepted: a room opened by another version can't be joined, and the launcher says so.
+  - **Rooms**: the hub lists open public rooms with their ping; join by code; create a room (event, 2 to 6 riders, tracks, CPU riders for empty places, public or private, guests allowed or not). Rooms are public by default. The host can change the room's settings or close it. A room whose event is running can be joined for its next event, and you can watch without racing.
+  - **Events**: World Circuit (qualifying, semi-final and final, with elimination or, with it off, for fun), single race, and Showoff (everyone on the track at once, live scores; no contact between riders in public rooms). Public rooms vote for the track, with a roulette between tied tracks; private rooms can also follow the circuit order or let the host pick. CPU riders race at one level for everyone (*Pro* in public rooms).
+  - **The race**: the other riders are drawn where they are now, with their effects and sounds; knockdowns and pushes between players are settled between their games; names float above the riders, clear of the HUD; the intro is cut and the start is shorter; each rider keeps its own voice; the game's cheats are off, and a game whose settings would change the race is refused, with the reason told to the room. A race ends 120 seconds after the first arrival, riders not done being ranked by progress.
+  - **After the race**, in the launcher: results, elimination, podium, medals and ranks, and the REMATCH vote.
+  - **Records**: leaderboards for each track in Time Challenge and Showoff, and solo play for them; a run counts as soon as it is sent. All boards are open during the beta and will be reset when online leaves beta.
+  - **Friends**: friends, requests, invitations and rivalries in both directions (*SOCIAL*); your Discord status and *Ask to Join* from Discord, which you can switch off in the account menu.
+  - **Report a problem**: a short report, shown to you in full before it is sent, with folders, user name and IP addresses taken out.
+  - **Privacy**: [opentricky.com/privacy](https://opentricky.com/privacy). Online keeps a save folder of its own and never writes to your offline saves.
+- **The Workshop**: for each rider, the board (its type, which gives the game's stats, and its drawing, from every rider's drawings of that type, each on its own board shape), the outfit (top, bottom, shoes and cap) and the colours (hair, face, outfit, shoes and cap, board), saved per rider. *CUSTOM*: your own designs for the hair, face, outfit, shoes and cap, or board (export the texture with its guide, edit it in your picture editor and see each save on the rider, or import a PNG). The other players see your look and your designs in the room and in the race: the designs of the rider you take into a room are sent to the online service for them (a guest's are not).
+
+### Fixed
+- **Above 60 FPS, a lamp's halo shown through the scenery**: the game keeps each halo's latest answer from the graphics card under the pool slot of its light, and the lights in view change slots (about 4,000 times in a race), so a halo could be handed another light's answer: shown through a hill for a couple of frames while a visible street lamp went out. The answers are now kept under the light itself, and forgotten after a second without a test. Above 60 FPS only; nothing else of the picture changes.
+- **A rare loop in the sound engine**: given a broken voice list, the sound engine could trap again and again on one of the console's sound routines (255 times in a single frame in the one case seen, online), which can cut the sound for about a quarter of a second. It was never seen in normal offline play. The sound engine now waits at the pending call instead of sending the next one over it.
+
+### Improved
+- **Launcher**: when its window is scaled, it no longer rebuilds its pictures on every frame. Its window can't be made smaller than 1280 × 720, where every text still reads (960 × 600 before). A disc image path too long for its box keeps its file name whole, its folders shortened with an ellipsis.
+
+### Known issues
+- **Online has not been tested on Linux, the Steam Deck or AMD graphics cards.** The offline game runs there as before.
+- **Other riders are shown where they are predicted to be**: after a sudden change (a jump, a fall, a hard hit), a rider can look a little off its real path for a moment, on a wall for instance.
+- **The place shown can stay put for a few seconds** where the game's own progress measure doesn't advance (a stretch of Garibaldi), as in the original game.
+- **In the Workshop, SHOES & CAP** can also hold glasses, masks and gloves, depending on the rider.
+- **Without VSync, above 60 FPS**, motion is less even than with *VSync* on, even at a higher frame rate, and most of all with *Frame rate limit* at *Unlimited*: keep *VSync* on (the default). To be improved in a later version.
+- **Controls above 60 FPS** respond one game step (about 17 ms) later than at 60: *Frame rate limit* at *60 (Xbox)* gives the original game's exact timing.
+- **A game started on a 60 Hz screen** (with *Match screen*, or with *VSync* on or *Adaptive*) doesn't follow a faster one: moved to it, or with the screen switched to a higher rate, it stays at 60 FPS. Restart the game there (the help of *Frame rate limit* now says so).
+- **Controllers**: Xbox-style (XInput) ones work natively, and the DualShock 4 and DualSense with *PlayStation controllers (experimental)*. For others, use Steam Input or DS4Windows, and choose *PlayStation modern* or *PS2 original* in *Button style*.
+- **Proton Experimental** (Linux, Steam Deck) may run slower: try Proton 10 or PortProton.
+- **Screens that don't report their refresh timing** (the Steam Deck, some laptops): at 60 FPS on 60 Hz, frames can queue up and reach the screen later than in 0.1.3.
+- ***Smoother terrain seams*** leaves a few of the original game's seams visible, and adds work for the processor on every frame.
+
+See also [Known issues](README.md#known-issues) in the README.
+
 ## [0.1.6] — 2026-11-13
 
 A faster graphics pipeline: above 60 FPS the game no longer waits for the graphics card's answer on each light halo, and each draw costs the translation to Direct3D 11 less. Against 0.1.5, with the same settings, the heaviest scenes show up to 56% more frames per second without a frame rate limit, and on a 240 Hz screen they now hold 240 FPS where 0.1.5 fell short. Steadier over a long session: a freeze after hours of play without restarting is fixed. Shaders are built before the first race, the sound no longer crackles when the processor is busy, and at 60 FPS on a 60 Hz screen the controls answer about 5 ms sooner. Above 60 FPS, the trail in the snow and the rider's snow sprays follow the board as it is drawn, and a rider the game moves or turns at once no longer slides there. Also fixed: a draw command that could be read half-written, a game moved to a 60 Hz screen, the colours of 16-bit textures, and errors that said nothing. The launcher now explains what *VSync* Off costs. No setting changes.

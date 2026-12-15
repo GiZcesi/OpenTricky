@@ -148,8 +148,9 @@ static void ps_pads_exit(void) { padsdl_quit(200); }     /* run by d3d8_HostExit
 static char s_log_path[MAX_PATH];
 static BOOL s_crash_dialog = FALSE;
 
-/* The log file's buffers (stdout and stderr, 16 KB each), emptied every
- * second by this thread. While it runs, xbox_log_flush (xbox_logstats.h)
+/* The log's buffers (stdout and stderr, 16 KB each): a player's log file,
+ * emptied every second by this thread, or an output redirected by a test
+ * harness, every 250 ms (WinMain). While it runs, xbox_log_flush (xbox_logstats.h)
  * does nothing: the lines printed during play that flushed (input, file
  * opens, fades, draw distance guards, video and present lines, audio) call
  * it in place of fflush. A buffer is written on the printing thread when
@@ -160,15 +161,42 @@ static BOOL s_crash_dialog = FALSE;
  * the lock). */
 #define LOG_BUFFER (16 * 1024)
 
+static volatile DWORD s_log_flush_ms = 1000;   /* the flush thread's period (log_buffered) */
+
 static DWORD WINAPI log_flush_thread(LPVOID arg)
 {
     (void)arg;
     for (;;) {
-        Sleep(1000);
+        Sleep(s_log_flush_ms);
         fflush(stdout);
         fflush(stderr);
     }
     return 0;
+}
+
+/* stdout and stderr buffered (LOG_BUFFER each), emptied every `every_ms` by
+ * log_flush_thread (started once, whatever calls this again) and by the
+ * plain fflush of the lines that matter. FALSE when the thread could not
+ * start: both unbuffered, as before (nothing would empty them). Called on a
+ * stream with nothing written to it yet (start, or just reopened). */
+static BOOL log_buffered(DWORD every_ms)
+{
+    static int started;
+    s_log_flush_ms = every_ms;
+    setvbuf(stdout, NULL, _IOFBF, LOG_BUFFER);
+    setvbuf(stderr, NULL, _IOFBF, LOG_BUFFER);
+    if (!started) {
+        HANDLE ft = CreateThread(NULL, 64 * 1024, log_flush_thread, NULL, 0, NULL);
+        if (!ft) {
+            setvbuf(stdout, NULL, _IONBF, 0);
+            setvbuf(stderr, NULL, _IONBF, 0);
+            return FALSE;
+        }
+        CloseHandle(ft);
+        started = 1;
+        g_xbox_log_flusher = 1;         /* xbox_log_flush: leave it to that thread */
+    }
+    return TRUE;
 }
 
 /* stdout and stderr on the log file through one handle opened to append
@@ -810,9 +838,22 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     (void)lpCmdLine;
     (void)nCmdShow;
 
-    /* Unbuffered output for immediate visibility during debugging */
-    setvbuf(stdout, NULL, _IONBF, 0);
-    setvbuf(stderr, NULL, _IONBF, 0);
+    /* Output on a console: unbuffered, seen at once (the runtime holds each
+     * print for a console and writes it whole). Output redirected to a file
+     * or a pipe (a test harness, a "--direct" run): buffered, emptied every
+     * 250 ms. Unbuffered there, the runtime wrote the literal text of every
+     * format a character at a time, a system call each: on a PC where a
+     * call to a file costs 50 to 150 us (12/2026), each online summary
+     * (2.6 KB) froze the game thread 125-150 ms and the race's GO 60-95 ms.
+     * The buffers also reach the file at each plain fflush (the online
+     * game's FINAL, BYE, lost players, summaries), at the host's exit
+     * (d3d8_HostExitCode) and in the crash filter (recomp_crash_filter,
+     * crashreport.c): a kill from outside loses the last 250 ms at most.
+     * A player's log file (below) is buffered the same way. */
+    if (!output_is_redirected() || !log_buffered(250)) {
+        setvbuf(stdout, NULL, _IONBF, 0);
+        setvbuf(stderr, NULL, _IONBF, 0);
+    }
 
     printf("=== OpenTricky - Static Recompilation ===\n");
     printf("OpenTricky %s\n", OT_VERSION);
@@ -941,24 +982,16 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         if (t) fclose(t);
         if (log_open_shared(s_log_path)) {
             SYSTEMTIME st;
-            HANDLE ft;
             /* Buffered: unbuffered, the runtime wrote the file a character
              * at a time, a system call each, partly on the pump thread
              * (~0.8 ms per [VSH] report). The buffers reach the file every
              * second (log_flush_thread), on exit and ExitProcess (the
              * runtime), before the window closes the process (d3d8_HostExit)
              * and before a crash or freeze report reads the log
-             * (crashreport.c). A kill from outside loses the last second. */
-            setvbuf(stdout, NULL, _IOFBF, LOG_BUFFER);
-            setvbuf(stderr, NULL, _IOFBF, LOG_BUFFER);
-            ft = CreateThread(NULL, 64 * 1024, log_flush_thread, NULL, 0, NULL);
-            if (ft) {
-                CloseHandle(ft);
-                g_xbox_log_flusher = 1;     /* xbox_log_flush: leave it to that thread */
-            } else {                    /* nothing would empty them: as before */
-                setvbuf(stdout, NULL, _IONBF, 0);
-                setvbuf(stderr, NULL, _IONBF, 0);
-            }
+             * (crashreport.c). A kill from outside loses the last second.
+             * (Unbuffered if the flush thread could not start: nothing would
+             * empty them.) */
+            log_buffered(1000);
             GetLocalTime(&st);
             printf("SSX Tricky log, %04u-%02u-%02u %02u:%02u:%02u, OpenTricky %s\n",
                    st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, OT_VERSION);

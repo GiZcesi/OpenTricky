@@ -12,7 +12,7 @@
 
 #define OT_VERSION_MAJOR 0
 #define OT_VERSION_MINOR 1
-#define OT_VERSION_PATCH 6
+#define OT_VERSION_PATCH 7
 /* "" for a release; "-dev" for every other build. Only the release tools
  * build with OT_RELEASE (cmake -DOT_RELEASE=ON, see port/CMakeLists.txt). */
 #ifdef OT_RELEASE
@@ -23,7 +23,7 @@
 
 #define OT_STR_(x) #x
 #define OT_STR(x) OT_STR_(x)
-/* "0.1.6" and "0.1.6-dev" */
+/* "0.1.7" and "0.1.7-dev" */
 #define OT_VERSION_NUMBER OT_STR(OT_VERSION_MAJOR) "." OT_STR(OT_VERSION_MINOR) "." OT_STR(OT_VERSION_PATCH)
 #define OT_VERSION        OT_VERSION_NUMBER OT_VERSION_SUFFIX
 

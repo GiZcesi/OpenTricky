@@ -1622,7 +1622,11 @@ static uint32_t tex_sig_raw(uint32_t offset, uint32_t size);
  * same. Direct-mapped cache, invalidated by generation. */
 static struct { uint32_t offset, size, gen, sig; } g_sigc[2048];
 
-void pgraph_d3d11_tick_begin(void) { g_sig_gen++; }
+
+void pgraph_d3d11_tick_begin(void)
+{
+    g_sig_gen++;
+}
 
 static uint32_t tex_sig(uint32_t offset, uint32_t size)
 {
@@ -2058,6 +2062,7 @@ static IDirect3DTexture8 *tex_upload_impl(IDirect3DDevice8 *dev, int stage)
             return hit;
         }
     }
+
 
     /* Every level is finished first (DXT: the guest's own blocks;
      * otherwise decoded into one reused buffer), then the texture is made in

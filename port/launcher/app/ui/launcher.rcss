@@ -261,7 +261,11 @@ body {
 .discp.bad .k { color: var(--c-bad); }
 .discp h3 { font-size: var(--fs-d3); line-height: 36dp; letter-spacing: 0.5dp; color: var(--c-white); margin-top: 4dp; }
 .discp p { margin-top: 10dp; font-size: var(--fs-body); line-height: 21dp; color: var(--c-copy); }
-.discp .path { margin-top: 14dp; padding: 7dp 10dp; font-size: var(--fs-m); color: var(--c-bad-text); background-color: rgba(229,83,75,18); border-left: 2dp var(--c-bad); white-space: nowrap; overflow: hidden; }
+.discp .path { margin-top: 14dp; padding: 7dp 10dp; font-size: var(--fs-m); color: var(--c-bad-text); background-color: rgba(229,83,75,18); border-left: 2dp var(--c-bad); white-space: nowrap; overflow: hidden;
+    display: flex; }
+/* a long path: its folders cut with "...", its file name always whole */
+.discp .path .pd { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.discp .path .pf { flex: 0 0 auto; }
 .discp .drop {
     margin-top: 16dp; padding: 16dp 10dp; border-radius: var(--r-s); text-align: center;
     background-color: rgba(255,255,255,4); border: 1dp var(--line-ctl);
@@ -293,7 +297,7 @@ body {
 .foot .fin { pointer-events: none; }
 .foot .fin .l, .foot .fin .btn { pointer-events: auto; }
 /* Controller hints: only while a controller is the active input. */
-.hints { position: absolute; left: 460dp; top: var(--m-fl); height: var(--h-fl); line-height: var(--lh-hint); font-size: var(--fs-m); color: var(--c-t2); white-space: nowrap; }
+.hints { position: absolute; left: 500dp; top: var(--m-fl); height: var(--h-fl); line-height: var(--lh-hint); font-size: var(--fs-m); color: var(--c-t2); white-space: nowrap; }
 .hints .kb { display: inline-block; vertical-align: top; width: 18dp; height: var(--h-kb); line-height: var(--lh-kb); border-radius: 3dp; text-align: center; font-size: var(--fs-xs); font-weight: 800; color: var(--c-key-ink); background-color: var(--c-key); margin: 0 7dp 0 16dp; margin-top: var(--m-kb); }
 .hints .kl { width: 26dp; }
 .hints .kst { width: 22dp; position: relative; }

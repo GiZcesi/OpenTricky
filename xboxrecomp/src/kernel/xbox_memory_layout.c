@@ -714,6 +714,7 @@ static void occlw_live_reached(double since)
 #define OCCL_OLDER_MAX_MS 33.333
 static volatile LONG g_occl_older;
 static int g_occl_own_on = 1;               /* each halo its own count (XBOX_OCCL_OWN=0: off, developer builds) */
+static int g_occl_lamp_on = 1;              /* the key by light, not by pool slot (XBOX_OCCL_LAMP=0: by slot, developer builds) */
 
 void xbox_occl_set_older(int on)
 {
@@ -762,10 +763,12 @@ extern ptrdiff_t g_xbox_mem_offset;
 #define OCCL_PAGES   16         /* report pages: number >> 8 */
 #define OCCL_DEVICE  0x1776C0u  /* SSX: the D3D device pointer; its report pages at +0x48C + page * 4 (0x00168FA0) */
 #define OCCL_AGE     333u       /* two of the original's frames (33.3 ms), in 0.1 ms */
-static struct { volatile LONG n; uint32_t halo[OCCL_RING]; int16_t slot[OCCL_RING]; } g_oe[OCCL_NUMBERS];
+static struct { volatile LONG n; uint32_t halo[OCCL_RING]; int16_t slot[OCCL_RING]; uint32_t lamp[OCCL_RING]; } g_oe[OCCL_NUMBERS];
 static LONG g_ot[OCCL_NUMBERS];                 /* pump: reports translated at each number */
+static uint32_t g_ot_lamp[OCCL_NUMBERS];        /* pump: the light of the test last paired at each number (0: none known) */
 static uint32_t g_oh_halo[OCCL_HALOS];          /* game thread: each slot's halo (its address), 0 = free */
 static volatile LONG64 g_oh_val[OCCL_HALOS];    /* pump: (time in 0.1 ms << 32) | count of the halo's newest report */
+static volatile LONG g_oh_lamp[OCCL_HALOS];     /* pump: the light of that newest report's test (0: none known) */
 static unsigned long long g_occl_own, g_occl_none, g_occl_old, g_occl_other, g_occl_unknown, g_occl_done;
 static unsigned long long g_occl_paired, g_occl_unpaired[4], g_occl_bignum, g_occl_full;
 
@@ -828,6 +831,33 @@ static int occl_halo_slot(uint32_t halo)
 #define OCCL_CTX_HALF 0x18E5ECu /* ... and to its second, 0x800 bytes further (0x00104F12) */
 #define OCCL_LAMPS   1024
 static uint32_t g_or_key[OCCL_RECTS];           /* each rectangle's halo key, 0 = none recorded */
+/*
+ * Which light a halo is. The "halo" above (the data pointer the rectangle is
+ * given out with) is not one light either: the track's lights take the slots
+ * of a pool of 10 per view and image parity, claimed anew each image
+ * (FX_TrailSlot_ClaimByProximity 0x000E0770, called by the segment scan
+ * 0x000F6F50 for each light in the view, in segment order, the farthest put out
+ * when the pool is full): slot = pool + 0x1C0 + (view + parity x 2) x 0xFA0 +
+ * k x 0x190, the light it claimed at slot + 0xCC (and its distance at + 0xC8);
+ * FX_TrailSegment_SpawnGeometry gives the slot's rectangle out with slot + 0x24
+ * as its data and keeps it at slot + 0xD0 (0x000E2094). So slot k holds the
+ * k-th light claimed in that image: when a light comes into the view or leaves
+ * it, or the nearest ten change, the next slots hold other lights, and the
+ * newest count of "slot k" was another light's (a halo seen through the snow,
+ * as before, less often). The key is therefore the light itself, the object at
+ * slot + 0xCC, taken when the test is numbered (the slot then holds the
+ * rectangle at + 0xD0: checked), plus the rank as above; a rectangle whose slot
+ * does not hold it keeps the halo key (other halos: the 0x420 records of
+ * 0x000E08C0). The same light tested from the other parity's pool has the
+ * same key: its newest count is then one image old, not two. Counted
+ * ([OCCLWAIT] lights line); developer builds only: XBOX_OCCL_LAMP=0, the key
+ * by slot as before (comparison).
+ */
+static uint32_t g_or_lamp[OCCL_RECTS];          /* each rectangle's light (slot + 0xCC), 0 = not a pool slot's */
+static uint32_t g_or_lkey[OCCL_RECTS];          /* each rectangle's key by light, 0 = none (the halo key then) */
+#define OCCL_SLOTS   128                        /* pool slots seen (2 parities x up to 2 views x 10, and others) */
+static uint32_t g_sl_key[OCCL_SLOTS], g_sl_lamp[OCCL_SLOTS];   /* game thread: each slot's light at its last test */
+static unsigned long long g_occl_lit, g_occl_moved, g_occl_cross;
 static uint32_t g_or_ctx;                       /* the render context of the last rectangle given out */
 static uint32_t g_ol_halo[OCCL_LAMPS], g_ol_frame[OCCL_LAMPS], g_ol_n[OCCL_LAMPS];   /* per halo: image, rectangles */
 static uint32_t g_or_frame = 1;                 /* images seen (a rectangle given out at a half's start) */
@@ -853,7 +883,7 @@ void xbox_occl_rect(uint32_t rect, uint32_t halo, uint32_t ctx)
     g_occl_rects++;
     r = occl_rect_index(rect);
     if (r < 0) { g_occl_rect_far++; return; }
-    g_or_key[r] = 0;
+    g_or_key[r] = g_or_lamp[r] = g_or_lkey[r] = 0;
     if (!halo || (halo & 3u)) { g_occl_rect_far++; return; }
     h = ((halo >> 2) * 2654435761u) >> 22;
     for (i = 0; i < OCCL_LAMPS; i++) {
@@ -869,28 +899,87 @@ void xbox_occl_rect(uint32_t rect, uint32_t halo, uint32_t ctx)
     g_or_key[r] = halo | n;                     /* the halo's data pointer is 4-aligned: room for n */
 }
 
-/* The halo key of a rectangle (the test's object): its halo's, or the rectangle itself. */
+/* The key of a rectangle (the test's object): its light's, else its halo's, or the rectangle itself. */
 static uint32_t occl_key_of(uint32_t rect)
 {
     int r = occl_rect_index(rect);
+    if (r >= 0 && g_or_lkey[r]) return g_or_lkey[r];
     if (r >= 0 && g_or_key[r]) return g_or_key[r];
     g_occl_key_rect++;
     return rect | 2u;                           /* a rectangle is 32-aligned: never a halo key */
 }
 
+/* The light a pool slot holds (see "Which light a halo is"): `data` is the
+ * slot's data pointer (slot + 0x24), the halo key without its rank. 0 when the
+ * slot does not hold `rect` at + 0xD0 (not a pool slot), or no light. */
+static uint32_t occl_lamp_of(uint32_t data, uint32_t rect)
+{
+    uint32_t slot = data - 0x24u, obj;
+    if (*(volatile uint32_t *)occl_host(slot + 0xD0u) != rect) return 0;
+    obj = *(volatile uint32_t *)occl_host(slot + 0xCCu);
+    return (obj & 3u) ? 0u : obj;               /* an object is 4-aligned: room for the rank */
+}
+
+/* Game thread: a slot's light at this test against its last test's (counted when it changed). */
+static void occl_slot_light(uint32_t key, uint32_t lamp)
+{
+    uint32_t h = ((key >> 2) * 2654435761u) >> 25, i, k;
+    for (i = 0; i < OCCL_SLOTS; i++) {
+        k = (h + i) & (OCCL_SLOTS - 1);
+        if (g_sl_key[k] == key || !g_sl_key[k]) break;
+    }
+    if (i == OCCL_SLOTS) return;
+    if (!g_sl_key[k]) g_sl_key[k] = key;
+    else if (g_sl_lamp[k] != lamp) g_occl_moved++;
+    g_sl_lamp[k] = lamp;
+}
+
+/* Game thread: a second without any test (a level loaded, the menus, a stretch
+ * with no light in view): the keys and their newest counts are forgotten. The
+ * lights are the track's own objects, a few hundred at most per track, so the
+ * table of keys would otherwise fill up race after race in one session (the
+ * slots of H2 were the same few dozen). No report is pending that long; the
+ * tests' records by number (g_oe, g_ot) are kept, their pairing goes on. */
+static uint32_t g_oe_last;                      /* 0.1 ms: the last test numbered */
+static unsigned long long g_occl_forgot;
+static void occl_forget(void)
+{
+    int k;
+    for (k = 0; k < OCCL_HALOS; k++) {
+        g_oh_halo[k] = 0;
+        InterlockedExchange64(&g_oh_val[k], 0);
+        InterlockedExchange(&g_oh_lamp[k], 0);
+    }
+    g_occl_forgot++;
+}
+
 /* Generated code (fix_occlemit.py), game thread: the title gave test number
- * `number` to rectangle `rect`, just before the test; recorded for its halo. */
+ * `number` to rectangle `rect`, just before the test; recorded for its light
+ * (or its halo). */
 void xbox_occl_emit(uint32_t number, uint32_t rect)
 {
     LONG n;
-    int s;
-    uint32_t halo = rect ? occl_key_of(rect) : 0;
+    int s, r = rect ? occl_rect_index(rect) : -1;
+    uint32_t halo, lamp = 0, now = occl_tenths();
+    if (g_oe_last && now - g_oe_last > 10000u) occl_forget();
+    g_oe_last = now;
+    if (r >= 0 && g_or_key[r] && !g_or_lkey[r]) {  /* a halo key: the slot's data pointer | its rank */
+        lamp = occl_lamp_of(g_or_key[r] & ~3u, rect);
+        if (lamp) {
+            g_occl_lit++;
+            occl_slot_light(g_or_key[r], lamp);
+            g_or_lamp[r] = lamp;
+            if (g_occl_lamp_on) g_or_lkey[r] = lamp | (g_or_key[r] & 3u);
+        }
+    }
+    halo = rect ? occl_key_of(rect) : 0;
     if (number >= OCCL_NUMBERS || !halo) { g_occl_bignum++; return; }
     s = occl_halo_slot(halo);
     if (s < 0) g_occl_full++;
     n = g_oe[number].n;
     g_oe[number].halo[n % OCCL_RING] = halo;
     g_oe[number].slot[n % OCCL_RING] = (int16_t)s;
+    g_oe[number].lamp[n % OCCL_RING] = r >= 0 ? g_or_lamp[r] : 0;
     InterlockedExchange(&g_oe[number].n, n + 1);   /* after the record (the pump reads n first) */
 }
 
@@ -909,6 +998,7 @@ int xbox_occl_request(const volatile void *report)
     if (n - t > OCCL_LAG) { g_occl_unpaired[2]++; return -1; }
     s = g_oe[i].slot[t % OCCL_RING];
     if (s < 0) { g_occl_unpaired[3]++; return -1; }
+    g_ot_lamp[i] = g_oe[i].lamp[t % OCCL_RING];
     g_occl_paired++;
     return s;
 }
@@ -916,7 +1006,10 @@ int xbox_occl_request(const volatile void *report)
 /* Pump: the report (its 16 bytes) of a request of halo slot `halo` was written with `count`. */
 void xbox_occl_written(int halo, const volatile void *report, uint32_t count)
 {
+    int i;
     if (halo < 0 || halo >= OCCL_HALOS) return;
+    i = occl_number_of(report);                 /* its test's light, for the count of reads handed across lights */
+    InterlockedExchange(&g_oh_lamp[halo], (LONG)(i >= 0 ? g_ot_lamp[i] : 0u));
     InterlockedExchange64(&g_oh_val[halo], (LONG64)(((uint64_t)occl_tenths() << 32) | count));
     (void)report;
 }
@@ -966,6 +1059,11 @@ static int occl_older_give(volatile uint32_t *status)
         return 0;
     }
     if (*status != 0xFFFFFFFFu) { g_occl_done++; return 1; }   /* written meanwhile: its own count is there */
+    {   /* the count handed is that of another light (the key by slot, XBOX_OCCL_LAMP=0): counted */
+        int r = occl_rect_index(g_esi);
+        uint32_t cur = r >= 0 ? g_or_lamp[r] : 0, had = (uint32_t)g_oh_lamp[s];
+        if (cur && had && cur != had) g_occl_cross++;
+    }
     report[2] = (uint32_t)v;                     /* +8: the halo's own newest count */
     MemoryBarrier();
     *status = 0;                                 /* done */
@@ -1231,6 +1329,10 @@ void xbox_occl_wait_report(void)
     fprintf(stderr, "[OCCLWAIT] rectangles given out: %llu, %llu outside the list or of no halo, %llu a halo's second or later "
             "in an image; lookups keyed by the rectangle itself (its halo unknown): %llu; halos over %d: %llu\n",
             g_occl_rects, g_occl_rect_far, g_occl_rect_more, g_occl_key_rect, OCCL_LAMPS, g_occl_lamps_full);
+    fprintf(stderr, "[OCCLWAIT] lights: %llu tests of a pool slot with its light (keyed by %s); a slot's light changed "
+            "between two of its tests %llu times; reads handed the count of another light %llu; keys forgotten after "
+            "a second without a test %llu times\n", g_occl_lit,
+            g_occl_lamp_on ? "the light" : "the slot (XBOX_OCCL_LAMP=0)", g_occl_moved, g_occl_cross, g_occl_forgot);
     fprintf(stderr, "[OCCLWAIT2] static estimate (0x100000 rounds at the high pace %.1f ns, +%.0f %%): %.2f ms on "
             "average, %.2f at most, longer than %.2f ms in %llu of %llu waits; followed bound (slices of %d ms, %llu): "
             "reached by %llu waits, %.2f ms after their start on average, %.2f at most, later than %.2f ms in %llu\n",

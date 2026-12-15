@@ -89,6 +89,7 @@ int hud_anchor_size_parse(const char *s, int fallback)
     return fallback;
 }
 
+
 void hud_anchor_set(double shape, int mode, int size)
 {
     const char *e = getenv("XBOX_HUD_TRLOG");

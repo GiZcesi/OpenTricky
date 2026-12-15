@@ -140,11 +140,15 @@ struct OtPages {
     void (*load_documents)();
     bool (*show_page)(const std::string &page);            /* true: shown by it (the others hidden) */
     bool (*nav)(int n);                                    /* a move on its page; true: taken */
+    bool (*pad)(int button);                               /* a controller button the launcher leaves free there (X, Y): true: taken */
     void (*primary)();                                     /* START on its page */
     bool (*typing)();                                      /* a text field of its page has the keys */
     void (*play_env)(SDL_Environment *env);                /* the game's environment when it starts it */
     void (*game_ended)(int code);
     void (*poll)();                                        /* each frame */
+    /* ms until it needs its next frame: 0 = at once (animations it draws itself, frame by frame, which RmlUi does
+     * not know; a step that waits for the next frames), < 0 = none; the loop waits no longer than that */
+    double (*next_frame)();
     void (*tick_hidden)();                                 /* each loop while the game runs */
     bool (*arg)(const std::string &a, const std::function<std::string()> &next);   /* a command-line option */
     int  (*texture)(const std::string &name, OtPixels &out);   /* -1: not its picture, else 0 / 1 */
@@ -300,6 +304,7 @@ struct App {
     Rml::String ver_num, ver_note;    /* the version label: "v0.1.4" and its state word (Latest, Available, ...) */
     /* the home page's disc panel (no good disc image) */
     Rml::String disc_kicker, disc_head, disc_text, disc_path, disc_drop1, disc_drop2;
+    Rml::String disc_dir, disc_file;  /* disc_path in two: its folders (cut with "..." when long) and its file name (whole) */
     std::vector<DiscFound> disc_found;   /* the list of the "discs" dialog */
     bool disc_auto = false;           /* chosen at start: the only one beside the launcher */
     std::string find_root;            /* --find-root (tests): searched as if beside the launcher */
@@ -1650,10 +1655,14 @@ bool sized_picture(const std::string &name)
 
 /* After each layout: a picture made at its drawn size whose box is not that
  * size (its first layout, a new scale) is let go, and made again at the next
- * draw, at the box's size (within a pixel: the card's height follows its width). */
+ * draw, at the box's size (within a pixel: the card's height follows its width).
+ * RmlUi gives a picture's size as its pixels times the scale (dp ratio): the
+ * pixels are that divided by the scale (else, at any scale but 1, every picture
+ * was let go and made again at each frame, at the same size). */
 void fit_sized_pictures()
 {
     Rml::ElementDocument *docs[] = { g.home, g.settings, g.dialog, g_pages.doc ? g_pages.doc() : nullptr };
+    const float dp = g.ctx ? g.ctx->GetDensityIndependentPixelRatio() : 1.0f;
     for (Rml::ElementDocument *d : docs) {
         if (!d || !d->IsVisible()) continue;
         Rml::ElementList list;
@@ -1663,7 +1672,8 @@ void fit_sized_pictures()
             if (src.compare(0, 3, "ot:") != 0 || !sized_picture(src.substr(3))) continue;
             Rml::Vector2f z = e->GetBox().GetSize(Rml::BoxArea::Content), t;
             float ratio = 0;
-            if (z.x < 1 || z.y < 1 || !e->GetIntrinsicDimensions(t, ratio) || t.x < 1) continue;
+            if (z.x < 1 || z.y < 1 || !e->GetIntrinsicDimensions(t, ratio) || t.x < 1 || dp <= 0) continue;
+            t = t / dp;
             if (std::fabs(t.x - std::round(z.x)) > 1 || std::fabs(t.y - std::round(z.y)) > 1) Rml::ReleaseTexture(src);
         }
     }
@@ -1875,6 +1885,9 @@ void load_disc()
         }
         break;
     }
+    size_t cut = g.disc_path.find_last_of("\\/");
+    g.disc_dir = cut == Rml::String::npos ? Rml::String() : g.disc_path.substr(0, cut + 1);
+    g.disc_file = cut == Rml::String::npos ? g.disc_path : g.disc_path.substr(cut + 1);
     otlog("disc: state=%s xbox=%d title_id=%08X%s", g.disc_state.c_str(), (int)g.disc.xbox, g.disc.title_id,
           bad_path ? " (a path the game cannot open)" : "");
 }
@@ -2871,7 +2884,13 @@ bool pad_button(int b)
     case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER: nav(N_PREV); return true;
     case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: nav(N_NEXT); return true;
     case SDL_GAMEPAD_BUTTON_START: if (g.page == "home" && g.modal.empty()) play(); return true;
-    case SDL_GAMEPAD_BUTTON_NORTH: if (g.page == "settings" && g.modal.empty()) save_settings(); return true;
+    case SDL_GAMEPAD_BUTTON_NORTH:
+        if (g.page == "settings" && g.modal.empty()) save_settings();
+        else if (g.modal.empty() && g_pages.pad && g_pages.owns && g_pages.owns(g.page)) g_pages.pad(b);
+        return true;
+    case SDL_GAMEPAD_BUTTON_WEST:
+        if (g.modal.empty() && g_pages.pad && g_pages.owns && g_pages.owns(g.page)) g_pages.pad(b);
+        return true;
     default: return false;
     }
 }
@@ -3248,6 +3267,8 @@ bool build_model()
     c.Bind("disc_head", &g.disc_head);
     c.Bind("disc_text", &g.disc_text);
     c.Bind("disc_path", &g.disc_path);
+    c.Bind("disc_dir", &g.disc_dir);
+    c.Bind("disc_file", &g.disc_file);
     c.Bind("disc_drop1", &g.disc_drop1);
     c.Bind("disc_drop2", &g.disc_drop2);
     c.Bind("track", &g.track);
@@ -4233,6 +4254,8 @@ int main(int argc, char **argv)
         wh = (int)(wh * k);
     }
     if (!size_arg.empty()) sscanf(size_arg.c_str(), "%dx%d", &ww, &wh);
+    ww = std::max(ww, 1280);                   /* never under the window's minimum (below), from the start */
+    wh = std::max(wh, 720);
     /* The window icon (title bar, task bar) is the exe's own icon resource
      * (OpenTricky.rc, the OT badge): SDL loads the first ICON group of the
      * exe for its window class on Windows, at every size the .ico holds.
@@ -4249,8 +4272,9 @@ int main(int argc, char **argv)
     }
     /* The window resizes only into shapes the page is drawn for, 16:10
      * (1280 x 800, the Steam Deck) to 2:1 (the widest stage, 1600 dp), and
-     * never too small to read. Full screen (Game Mode) is not bound by it. */
-    SDL_SetWindowMinimumSize(g.window, 960, 600);
+     * never under 1280 x 720, where every text still reads. Full screen
+     * (Game Mode) is not bound by it. */
+    SDL_SetWindowMinimumSize(g.window, 1280, 720);
     SDL_SetWindowAspectRatio(g.window, 1.6f, 2.0f);
     {
         /* Steam's Game Mode (gamescope: a Steam Deck, Big Picture): the
@@ -4369,7 +4393,12 @@ int main(int argc, char **argv)
         SDL_Event ev;
         bool hidden = g.game || g.skip_mode;
         bool busy = !hidden && (!g.script.empty() || first || g.focus_first_row || g.focus_modal || g.cap_until > 0);
+        /* the wait ends at the next frame RmlUi needs (its animations), or an extra page (its own) */
         double delay = g.ctx->GetNextUpdateDelay();
+        if (!hidden && g_pages.next_frame) {
+            double p = g_pages.next_frame();
+            if (p >= 0) delay = std::min(delay, p / 1000.0);
+        }
         bool has = busy ? SDL_PollEvent(&ev)
                         : SDL_WaitEventTimeout(&ev, hidden ? 100 : (Sint32)std::min(delay * 1000.0, 100.0));
         while (has) {

@@ -184,6 +184,28 @@ static bool is_voice_locked(MCPXAPUState *d, uint16_t v)
     return (qatomic_read(&d->vp.voice_locked[v / 64]) & mask) != 0;
 }
 
+/* The voice processor waits while the title holds a voice locked
+ * (NV1BA0_PIO_VOICE_LOCK). The title brackets with it a series of methods
+ * on one voice (format, volumes, its place in a list, VOICE_ON) and a read
+ * of the voice's position; xemu's voice processor, too, waits until no
+ * voice it is about to mix is locked. This single-threaded frame had lost
+ * that wait: the lock was a bit nobody read. The frame thread holds d->lock
+ * for the whole frame and lets it go while it waits here, so the title's
+ * VOICE_LOCK that frees the voice can come in (voice_lock signals d->cond).
+ * 2 ms at most: past that the caller leaves the rest of the list to the
+ * next frame rather than read a voice the title is still changing. */
+static bool vp_wait_voice_unlocked(MCPXAPUState *d, uint16_t v)
+{
+    int64_t t0;
+    if (!is_voice_locked(d, v)) return true;
+    t0 = qemu_clock_get_us(QEMU_CLOCK_REALTIME);
+    while (is_voice_locked(d, v)) {
+        if (qemu_clock_get_us(QEMU_CLOCK_REALTIME) - t0 >= 2000) return false;
+        qemu_cond_timedwait(&d->cond, &d->lock, 1);
+    }
+    return true;
+}
+
 /* ============================================================
  * HRIR coefficient setter
  * ============================================================ */
@@ -1442,6 +1464,9 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
             }
 
             uint16_t v = (uint16_t)d->regs[current];
+            /* A voice the title holds locked is read once it lets it go
+             * (vp_wait_voice_unlocked), as xemu waits before it mixes. */
+            if (!vp_wait_voice_unlocked(d, v)) break;
             d->regs[next] = voice_get_mask(d, v, NV_PAVS_VOICE_TAR_PITCH_LINK,
                                NV_PAVS_VOICE_TAR_PITCH_LINK_NEXT_VOICE_HANDLE);
 
@@ -1450,6 +1475,21 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
                 extern volatile long g_vp_idle_seen;
                 g_vp_idle_seen++;
                 fe_method(d, SE2FE_IDLE_VOICE, v);
+                /* The front end now holds this voice's trap (FEDECMETH /
+                 * FEDECPARAM) until the title's interrupt routine has read
+                 * it and set the front end running again; on the hardware
+                 * the voice processor's next message waits behind it. Going
+                 * on down the lists sent the next idle voice's message over
+                 * it: a list broken after an idle voice (seen once in a race,
+                 * Voice 70 idle with a link of 0, then voice 0 idle and
+                 * linked to itself) trapped 255 times in one frame and left
+                 * voice 0, not 70, for the routine (it reads the trapped voice
+                 * from FEDECPARAM), which then served a voice DirectSound
+                 * never played. The frame stops at the trap; the next one
+                 * runs once the front end is free (mcpx_apu_frame_thread). */
+                if ((d->regs[NV_PAPU_FECTL] & NV_PAPU_FECTL_FEMETHMODE) ==
+                    NV_PAPU_FECTL_FEMETHMODE_TRAPPED)
+                    goto front_end_trapped;
             } else {
                 /* Process voice directly (single-threaded) */
                 voice_process(d, mixbins, d->vp.sample_buf, v, list);
@@ -1457,6 +1497,7 @@ void mcpx_apu_vp_frame(MCPXAPUState *d,
             d->regs[current] = d->regs[next];
         }
     }
+front_end_trapped:
 
     /* VP monitor output */
     if (d->monitor.point == MCPX_APU_DEBUG_MON_VP) {
