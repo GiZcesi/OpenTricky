@@ -2,6 +2,35 @@
 
 All notable changes to OpenTricky. Versions follow [Semantic Versioning](https://semver.org/); `-unstable` marked the test releases before 0.1.4, the first stable one.
 
+## [0.1.8] — 2026-12-16
+
+A round of fixes for online play, from the beta's first races. The other riders no longer flip back and forth after a hit, their trick counter stops when they land, and their falls look as they do in their own game. A reset online brings you back near where you left the track. The room comes back by itself after the results, and the host can remove a player. **This version is needed to play online**: the games now send each other more about each rider, so 0.1.7 can no longer join. The offline game doesn't change.
+
+### Fixed
+- **Online, other riders flipping back and forth**: after a hit or a fall, another rider could turn half around and back up to 15 times a second, until its next jump at worst. Each game replays the other riders' controls between two updates from their own games, and a part of a rider's state (its turn and animation after a hit, the foot in front) was never sent: each update put the rider right, and the next step turned it wrong again. That state is now in the updates.
+- **Online, another rider's trick counter climbing on the snow**, seen most while watching a race: the counter now stops at the landing, as in that rider's own game. The scores themselves were right.
+- **Online, other riders' falls**: a falling rider could stay frozen for a moment, up to 25 m from its real place. The fall is now sent with the updates.
+- **Online, Tokyo Megaplex**: the fan threw the other riders a few metres ahead at each pass, then they were pulled back; and at one place of the track, another rider could fall or be reset in your game alone, up to three times in a row. Both now follow the rider's own game.
+- **Online, a reset far behind**: a rider who left the track away from the racing line came back at its last point close to that line, up to several hundred metres back. It now comes back at the point closest to where it last rode, among those the game allows for a reset.
+- **Online, resets without end**: a rider put back right before a gap, without the speed to jump it, fell in again and was put back at the same place, about every 2.5 seconds, until the player quit (seen at Alaska). Reset again at the same place, a rider is now put back further away, for its speed, then, if it keeps falling, a little further on each time, until it is past the gap.
+- **Online, a rider reset by the game** could be put back again and again for 0.8 s in the other players' games.
+- **Online, the line shown while the others finish**: in a Showoff, it counted down to a safety limit that had nothing to do with the timer on the same screen. It no longer shows seconds in a Showoff (the timer has them), and in every event it sits in the bottom row, clear of the trick names.
+- **Online, the vote after an event** stayed open when nobody voted. It now always closes, and everyone is back in the room.
+- **Online, a game left open**: when a player's game couldn't reach the race's host, or loaded too late for the start, it rode alone, then stayed open after the finish without a result. A line now says the race will not count, and the game closes by itself.
+- **Records**: *YOUR BEST SCORE* and *You* among the medal marks could show two different Showoff scores. Both now show your run on the leaderboard, and *NEW BEST* after a solo Showoff compares with that run too. A thin line through the selected row is gone.
+- **Records, very high Showoff scores** were refused by the online service, whose limit was too low for real runs. The service has accepted them since 15 December, without an update.
+
+### New
+- **The host can remove a player** from the room: *REMOVE* on the player's card, between events. The room then stays closed to that account (or to that guest's name), and nothing else happens to the account.
+
+### Changed
+- **Back in the room after an event**: once the vote is closed, the launcher leaves the results or the podium by itself, after 10 seconds without a key, a button or the mouse (20 seconds at most).
+- **Records**: the *SOLO* button of the Online page is now *SOLO RECORDS*, and the page opens on *SHOWOFF*.
+
+### Known issues
+Those of 0.1.7, below, and:
+- **Online, another rider can look slightly turned for a moment** while it gets up from a fall and, at one place of Tokyo Megaplex, look as if it began to fall, for a third of a second at most.
+
 ## [0.1.7] — 2026-12-15
 
 Online play, in public beta, and a steadier offline game. You can race other riders in rooms of up to 6, sign in with Discord (or join a friend's room as a guest), choose each rider's outfit, board and colours or wear your own designs in the new Workshop, and set records on every track's Time Challenge and Showoff leaderboards. Offline, the game's simulation is unchanged: a lamp's halo no longer shows through the scenery above 60 FPS, and a rare loop in the sound engine is stopped. The beta's leaderboards will be reset when online leaves beta.

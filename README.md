@@ -32,11 +32,12 @@ are reimplemented on Direct3D 11, XAudio2 and XInput. OpenTricky continues [**SS
 - **A modern PC release**: Xbox and PlayStation controllers, the original PS2 controls, Xbox, PlayStation and PS2 button styles, full remapping, any resolution, ultrawide and high frame rates, all set up in one launcher.
 - **New options on top**: smoother edges, soft shadows, longer draw distance, HD HUD. The *Original Xbox* preset turns them all off at once.
 
-## Latest: 0.1.7
+## Latest: 0.1.8
 
-- **Online, in public beta**: race other riders in rooms of up to 6, with a Discord sign-in (or a friend's room code as a guest), track votes, World Circuit with elimination, single races and Showoff, results and podium in the launcher, and Time Challenge and Showoff leaderboards on every track. See [Online (public beta)](#online-public-beta).
-- **The Workshop**: choose each rider's outfit, board and colours, or wear your own designs, and the other players see your look in the room and in the race.
-- **Offline**: the game's simulation is unchanged. Above 60 FPS, a lamp's halo no longer shows through the scenery, and a rare loop in the sound engine is stopped.
+- **A round of fixes for online play**: the other riders no longer flip back and forth after a hit, their trick counter stops when they land, and a reset brings you back near where you left the track.
+- **Rooms**: after the results, the room comes back by itself, and the host can remove a player.
+- **Needed to play online**: 0.1.7 can no longer join. The offline game doesn't change.
+- **New in 0.1.7**: online play in public beta (see [Online (public beta)](#online-public-beta)), and the Workshop, where you choose each rider's outfit, board and colours, or wear your own designs.
 
 ## Install and play
 
@@ -58,7 +59,7 @@ Online play is in **public beta**: the launcher's *Online* switch carries a *Bet
 
 - **You need** Windows 10 or 11, your own disc image, an internet connection and the latest version of OpenTricky: only the latest version is accepted, and a room opened by another version can't be joined. A Discord account signs you in, or a friend's room code lets you join as a guest, with no account.
 - **To get in**, switch the launcher from *Offline* to *Online*, then choose *Continue with Discord* (your browser opens, then you come back to the launcher) or enter a room code and a name. You stay signed in for 7 days. OpenTricky asks Discord only for your basic identity, never your e-mail, servers or friends.
-- **What is there**: a hub of public rooms with their ping, private rooms by code, up to 6 riders, World Circuit with elimination (or for fun), single races and Showoff, a track vote, watching without racing, results, podium and REMATCH vote in the launcher, the Workshop (outfit, board and colours for each rider, and your own designs), Time Challenge and Showoff leaderboards for each track, friends and rivalries, and your Discord status with *Ask to Join*.
+- **What is there**: a hub of public rooms with their ping, private rooms by code, up to 6 riders, World Circuit with elimination (or for fun), single races and Showoff, a track vote, watching without racing, results, podium and REMATCH vote in the launcher (then the room comes back by itself), a host who can remove a player, the Workshop (outfit, board and colours for each rider, and your own designs), Time Challenge and Showoff leaderboards for each track, friends and rivalries, and your Discord status with *Ask to Join*.
 - **The beta's leaderboards will be reset when online leaves beta.**
 - **Privacy**: what is kept about you, and how to have it deleted, is on [opentricky.com/privacy](https://opentricky.com/privacy). What the launcher sends, online and offline: [opentricky.com/faq](https://opentricky.com/faq).
 - **Reporting a problem**: *Report a problem* in the launcher shows you the whole report before anything is sent.
@@ -88,6 +89,7 @@ Every setting is explained in the [**Settings guide**](https://opentricky.com/se
 | **Online has not been tested on Linux, the Steam Deck or AMD graphics cards.** | The offline game runs there as before. Reports are welcome. |
 | **Online, other riders are shown where they are predicted to be**: after a sudden change (a jump, a fall, a hard hit), a rider can look a little off its real path for a moment. | Nothing to do. |
 | **Online, the place shown can stay put for a few seconds** where the game's own progress measure doesn't advance (a stretch of Garibaldi), as in the original game. | Nothing to do. |
+| **Online, another rider can look slightly turned for a moment** while it gets up from a fall and, at one place of Tokyo Megaplex, look as if it began to fall. | Nothing to do. |
 | **Without VSync, above 60 FPS, motion is less even** than with *VSync* on, even at a higher frame rate (most of all with *Frame rate limit* at *Unlimited*). | Keep *VSync* on (the default): it adds very little input delay. |
 | **Above 60 FPS, the controls respond one game step later** (about 17 ms). | Set *Frame rate limit* to *60 (Xbox)* for the original game's exact timing. |
 | **Natively, only Xbox-style (XInput) controllers**, and the DualShock 4 and DualSense with *PlayStation controllers (experimental)*. | For other controllers, use Steam Input or DS4Windows. |
