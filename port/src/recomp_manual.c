@@ -43,6 +43,7 @@
 #include "chantfix.h"
 #include "riderlod.h"
 #include "shadowvb.h"
+#include "rider_solid.h"
 #include "weather.h"
 #include "../../xboxrecomp/src/kernel/xbox_perf.h"
 extern void (*perf_lookup(unsigned int xbox_va))(void);
@@ -273,6 +274,14 @@ recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
      * (XBOX_FIX_SHADOWVB, default 1; see shadowvb.h). */
     {
         recomp_func_t fn = shadowvb_lookup(xbox_va);
+        if (fn) return fn;
+    }
+
+    /* A rider behind a see-through surface: the solid texels of their parts
+     * are drawn with the opaque ones, added once a view's list is sorted
+     * (XBOX_FIX_RIDERSOLID, default 1; see rider_solid.h). */
+    {
+        recomp_func_t fn = rider_solid_lookup(xbox_va);
         if (fn) return fn;
     }
 

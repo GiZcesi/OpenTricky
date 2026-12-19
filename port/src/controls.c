@@ -217,33 +217,35 @@ void controls_get_current(ControlMap *m)
 void controls_set_suspended(BOOL on) { InterlockedExchange(&s_suspended, on ? 1 : 0); }
 BOOL controls_suspended(void)        { return s_suspended != 0; }
 
-/* ── PlayStation controllers (pad_sdl.h, XBOX_PS_PADS=1) ─────────────
+/* ── Who plays on which port ─────────────────────────────────────────
  *
- * Experimental, off by default. Off: controls_read_pad asks XInput for the
- * port's own index, as before, and nothing below runs.
- *
- * On: each controller -- an Xbox one (an XInput index) or a PlayStation
- * one (a pad_sdl slot) -- gets a port, its player, when it is first seen,
- * and keeps it until it is unplugged or turned off; no other controller
- * moves then, as on the console's four ports. An Xbox controller takes the
- * port of its XInput index when that port is free (always, without
- * PlayStation pads: the ports are then XInput's own); any other controller
- * takes the lowest free port. So a DualSense alone is player 1; beside an
- * Xbox controller already there it is player 2; an Xbox controller turned
- * on beside a DualSense playing on port 0 becomes player 2 instead of
- * taking player 1 from it. A fifth controller waits for a free port.
+ * Each controller -- an Xbox one (an XInput index) or one SDL reads (a
+ * pad_sdl slot: PlayStation, Steam, Switch ...) -- gets a port, its player,
+ * when it is first seen, and keeps it until it is unplugged or turned off; no
+ * other controller moves then, as on the console's four ports. An Xbox
+ * controller takes the port of its XInput index when that port is free
+ * (always, with Xbox controllers alone: the ports are then XInput's own); any
+ * other controller takes the lowest free port. So a DualSense alone is player
+ * 1; beside an Xbox controller already there it is player 2; an Xbox
+ * controller turned on beside a DualSense playing on port 0 becomes player 2
+ * instead of taking player 1 from it. A fifth controller waits for a free port.
+ * When a tool starts showing SDL's controllers as virtual Xbox ones, the ports
+ * are XInput's own from then on: player 1 stays player 1.
  * The map is kept under s_port_lock: the title may ask from more than one
- * thread. */
-enum { SRC_NONE, SRC_XI, SRC_PS };
+ * thread.
+ *
+ * XBOX_SDL_PADS=0 (tests): controls_read_pad asks XInput for the port's own
+ * index, and nothing below runs. */
+enum { SRC_NONE, SRC_XI, SRC_SDL };
 static SRWLOCK s_port_lock = SRWLOCK_INIT;
 static struct { int kind, index; DWORD id; } s_port[4];  /* who plays on each port */
 static int   s_xi_port[4] = { -1, -1, -1, -1 };      /* port of each XInput index, -1: none */
 static DWORD s_xi_checked[4];                         /* last look at an index with no port */
 static BOOL  s_xi_looked;
-static DWORD s_ps_id[PADSDL_SLOTS];                   /* each slot's pad as last seen, 0: none */
-static int   s_ps_port[PADSDL_SLOTS] = { -1, -1, -1, -1 };
+static DWORD s_sdl_id[PADSDL_SLOTS];                   /* each slot's pad as last seen, 0: none */
+static int   s_sdl_port[PADSDL_SLOTS] = { -1, -1, -1, -1 };
 
-BOOL controls_ps_on(void) { return padsdl_on() != 0; }
+BOOL controls_sdl_on(void) { return padsdl_on() != 0; }
 
 /* One line per change, for bug reports. */
 static void port_log(int port, const char *what, int index)
@@ -271,7 +273,7 @@ static void port_clear(int port)
         s_xi_port[s_port[port].index] = -1;
         s_xi_checked[s_port[port].index] = GetTickCount();
     }
-    if (s_port[port].kind == SRC_PS) s_ps_port[s_port[port].index] = -1;
+    if (s_port[port].kind == SRC_SDL) s_sdl_port[s_port[port].index] = -1;
     if (s_port[port].kind != SRC_NONE) port_log(port, "no controller", -1);
     s_port[port].kind = SRC_NONE;
     s_port[port].index = -1;
@@ -282,19 +284,27 @@ static void map_update(void)
 {
     DWORD ids[PADSDL_SLOTS], now = GetTickCount();
     XINPUT_STATE st;
-    int k, j, p;
-    padsdl_list(ids);
-    /* PlayStation pads unplugged (or another one in their slot): their port is free */
+    static int tool_was = 0;
+    int k, j, p, tool = padsdl_list(ids);
+    if (tool && !tool_was) {
+        for (p = 0; p < 4; p++) port_clear(p);
+        s_xi_looked = FALSE;                    /* every index is looked at just below */
+    }
+    tool_was = tool;
+    /* SDL's pads unplugged (or another one in their slot): their port is free */
     for (j = 0; j < PADSDL_SLOTS; j++)
-        if (s_ps_id[j] && s_ps_id[j] != ids[j]) {
-            if (s_ps_port[j] >= 0) port_clear(s_ps_port[j]);
-            s_ps_id[j] = 0;
+        if (s_sdl_id[j] && s_sdl_id[j] != ids[j]) {
+            if (s_sdl_port[j] >= 0) port_clear(s_sdl_port[j]);
+            s_sdl_id[j] = 0;
         }
     /* Xbox controllers with no port: looked for at most once a second (XInput is
-     * slow to ask an empty index), all at the first call; before the PlayStation
-     * pads, so that an Xbox controller already on keeps its index's port */
+     * slow to ask an empty index), all at the first call; before SDL's
+     * pads, so that an Xbox controller already on keeps its index's port.
+     * Index 0 at every read while nobody plays on port 0: player 1's
+     * controller, lost for a moment by its radio, is back at the next read. */
     for (k = 0; k < 4; k++)
-        if (s_xi_port[k] < 0 && (!s_xi_looked || now - s_xi_checked[k] >= 1000)) {
+        if (s_xi_port[k] < 0 && (!s_xi_looked || now - s_xi_checked[k] >= 1000 ||
+                                 (k == 0 && s_port[0].kind == SRC_NONE))) {
             s_xi_checked[k] = now;
             if (XInputGetState((DWORD)k, &st) == ERROR_SUCCESS && (p = free_port(k)) >= 0) {
                 s_port[p].kind = SRC_XI;
@@ -305,25 +315,25 @@ static void map_update(void)
             }
         }
     s_xi_looked = TRUE;
-    /* PlayStation pads with no port: the lowest free one */
+    /* SDL's pads with no port: the lowest free one */
     for (j = 0; j < PADSDL_SLOTS; j++)
-        if (ids[j] && (s_ps_id[j] != ids[j] || s_ps_port[j] < 0)) {
-            s_ps_id[j] = ids[j];
+        if (ids[j] && (s_sdl_id[j] != ids[j] || s_sdl_port[j] < 0)) {
+            s_sdl_id[j] = ids[j];
             if ((p = free_port(-1)) < 0) continue;
-            s_port[p].kind = SRC_PS;
+            s_port[p].kind = SRC_SDL;
             s_port[p].index = j;
             s_port[p].id = ids[j];
-            s_ps_port[j] = p;
+            s_sdl_port[j] = p;
             padsdl_set_player(j, ids[j], p);
             {
                 char name[64];
                 padsdl_name(j, ids[j], name, sizeof name);
-                port_log(p, name[0] ? name : "PlayStation controller", -1);
+                port_log(p, name[0] ? name : "controller", -1);
             }
         }
 }
 
-/* Option on: the state of the controller playing on `port`. */
+/* The state of the controller playing on `port`. */
 static BOOL port_state(DWORD port, XINPUT_STATE *st)
 {
     BOOL ok = FALSE;
@@ -334,7 +344,7 @@ static BOOL port_state(DWORD port, XINPUT_STATE *st)
         ok = XInputGetState((DWORD)s_port[port].index, st) == ERROR_SUCCESS;
         if (!ok) port_clear((int)port);         /* unplugged or turned off */
         break;
-    case SRC_PS:
+    case SRC_SDL:
         ok = padsdl_state(s_port[port].index, s_port[port].id, &st->Gamepad);
         if (!ok) port_clear((int)port);
         break;
@@ -366,7 +376,7 @@ void controls_port_rumble(DWORD port, WORD left, WORD right)
         v.wLeftMotorSpeed = left;
         v.wRightMotorSpeed = right;
         XInputSetState((DWORD)index, &v);
-    } else if (kind == SRC_PS) {
+    } else if (kind == SRC_SDL) {
         padsdl_rumble(index, id, left, right);
     }
 }
@@ -487,9 +497,8 @@ BOOL controls_read_pad(DWORD port, ControlsPad *out)
 
     memset(out, 0, sizeof *out);
     memset(&st, 0, sizeof st);
-    /* The XInput controller of the port's own index, as before; with the
-     * PlayStation controllers on, the controller that plays on the port
-     * (an Xbox or a PlayStation one, port_state). */
+    /* The controller that plays on the port (port_state); with XBOX_SDL_PADS=0,
+     * the XInput controller of the port's own index. */
     if (controls_fake_enabled()) {
         if (port != 0) return FALSE;
         fake_state(&st);

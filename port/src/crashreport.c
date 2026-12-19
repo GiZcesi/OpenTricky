@@ -1253,7 +1253,7 @@ static void write_hang_report(unsigned stalled_s, uint32_t draws, unsigned video
         r = MessageBoxW(NULL, msg, L"SSX Tricky", MB_YESNO | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND);
         if (r == IDYES) {
             crashreport_open_folder(s_dir);
-            padsdl_quit(150);           /* PlayStation pads: no motor left running (nothing when off) */
+            padsdl_quit(150);           /* SDL's pads: no motor left running (nothing without one) */
             flush_output();
             TerminateProcess(GetCurrentProcess(), 3);
         }
@@ -1322,7 +1322,7 @@ static DWORD WINAPI report_thread(LPVOID arg)
         }
         if (r == WAIT_OBJECT_0) {
             DWORD code = s_ep->ExceptionRecord->ExceptionCode;
-            padsdl_quit(150);           /* PlayStation pads: no motor left running (nothing when off) */
+            padsdl_quit(150);           /* SDL's pads: no motor left running (nothing without one) */
             write_crash_report();
             if (s_fatal) {
                 /* Stack overflow: the faulting thread cannot run the filter

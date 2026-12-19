@@ -265,13 +265,12 @@ static const SettingDef k_reg[SETTINGS_COUNT] = {
 
     /* ── CONTROLS ── */
     [S_BUTTON_STYLE] = { "Controls", "ButtonStyle", T_CONTROLS, "LOOK", "Button style",
-        "How buttons are drawn in the game's menus and help. Auto shows the Xbox modern buttons, or the PlayStation ones when you play with a PlayStation controller with the PlayStation controllers setting on.",
+        "How buttons are drawn in the game's menus and help. Auto shows the Xbox modern buttons, or the PlayStation ones when you play with a PlayStation controller.",
         CHOICE(k_button_style, "auto"), "XBOX_BUTTON_ICONS", 0, NOP },
-    /* Off: XBOX_PS_PADS is not set and the game reads XInput only (pad_sdl.h).
-     * Its id is the last one (settings.h): shown after the other CONTROLS rows. */
-    [S_PS_CONTROLLERS] = { "Controls", "PlayStationControllers", T_CONTROLS, "CONTROLLERS", "PlayStation controllers (experimental)",
-        "A DualShock 4 or DualSense works without any other tool, and with Button style Auto the game shows PlayStation buttons. Each controller keeps its player until it is unplugged. Xbox controllers are not affected. Leave it off with Steam Input, DS4Windows, or Steam open with its PlayStation support: they already make the controller work, and it would be read twice.",
-        BOOL_("0"), "XBOX_PS_PADS", SETTING_PC, NOP },
+    /* 0.1.5 to 0.1.8: every controller is read now (pad_sdl.h). Its id is the last one (settings.h). */
+    [S_PS_CONTROLLERS] = { "Controls", "PlayStationControllers", T_NONE, NULL, "PlayStation controllers",
+        "Ignored: PlayStation controllers always work.",
+        BOOL_("0"), NULL, SETTING_HIDDEN, NOP },
     [S_KEY_FIRST + 0]  = BIND_KEY("Cross",           "Cross",           "Space"),
     [S_KEY_FIRST + 1]  = BIND_KEY("Circle",          "Circle",          "Escape"),
     [S_KEY_FIRST + 2]  = BIND_KEY("Square",          "Square",          "C"),
@@ -659,6 +658,12 @@ static void keep_line(Settings *s, const char *section, const char *k, const cha
  * a file that matched none keeps its own and takes the Weather of the preset
  * it is closest to (k_since_014). */
 #define SETTINGS_PRESETS_REV 4
+
+/* [Meta] LauncherRev: what a new version sets again once in a file of an older one. Revision 1 (0.1.9): Skip launcher
+ * off for everyone, whatever the file says; a file written since has the mark, and the player's choice stays. A mark in
+ * [Meta], not a new key: every version reads past a [Meta] line it does not know, without a note above the settings, and
+ * an older version finds its own key as it was. */
+#define SETTINGS_LAUNCHER_REV 1
 static const struct { int id, rev; const char *was[SETTINGS_PRESET_COUNT]; } k_presets_rev2[] = {
     /* the revision that changed it; the values each preset gave before; "a|b" = either.
      * A setting changed twice has a line for each change, the oldest first: a file is
@@ -786,7 +791,7 @@ static int extras_key(const char *section, const char *key)
 int settings_parse(Settings *s, const char *text, size_t len, int *bad)
 {
     char section[64] = "", *buf, *p, *end;
-    int version = 0, nbad = 0, line = 0, presets_rev = 1, hd_hud_only = 0;
+    int version = 0, nbad = 0, line = 0, presets_rev = 1, launcher_rev = 0, hd_hud_only = 0;
     unsigned char seen[SETTINGS_COUNT];
 
     settings_defaults(s);
@@ -856,6 +861,7 @@ int settings_parse(Settings *s, const char *text, size_t len, int *bad)
             while (*v == ' ' || *v == '\t') v++;
             if (ieq(section, "Meta")) {
                 if (ieq(k, "Presets")) presets_rev = atoi(v);
+                if (ieq(k, "LauncherRev")) launcher_rev = atoi(v);
                 continue;
             }
             id = settings_find(section, k);
@@ -875,6 +881,7 @@ int settings_parse(Settings *s, const char *text, size_t len, int *bad)
     }
     free(buf);
     if (presets_rev < SETTINGS_PRESETS_REV) presets_upgrade(s, seen, presets_rev);
+    if (launcher_rev < SETTINGS_LAUNCHER_REV) settings_set(s, S_SKIP_LAUNCHER, "0");
     if (hd_hud_only && !seen[S_HD_HUD]) settings_set(s, S_HD_HUD, "1");   /* HdTextures=hud: the HUD in HD */
     if (bad) *bad = nbad;
     return version > SETTINGS_VERSION ? SETTINGS_LOAD_NEWER : SETTINGS_LOAD_OK;
@@ -1078,7 +1085,8 @@ size_t settings_format(const Settings *s, char *out, size_t out_sz)
         "\n"
         "[Meta]\n"
         "Version=%d\n"
-        "Presets=%d\n", SETTINGS_VERSION, SETTINGS_PRESETS_REV);
+        "Presets=%d\n"
+        "LauncherRev=%d\n", SETTINGS_VERSION, SETTINGS_PRESETS_REV, SETTINGS_LAUNCHER_REV);
 
     /* Sections in the order they first appear in the registry. */
     for (i = 0; i < SETTINGS_COUNT; i++) {

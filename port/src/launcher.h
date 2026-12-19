@@ -82,9 +82,6 @@ typedef struct LauncherConfig {
                            * terrain pieces (display only; hidden SmoothTerrainSeams, default 1, 0 in Original Xbox) */
     int  unlock_all;      /* XBOX_UNLOCK_ALL: 1 = SaveProfile=unlockall, the game's own unlock-everything
                            * cheat on and the saves in <save folder>\UnlockAll (default 0, My save) */
-    int  ps_pads;         /* XBOX_PS_PADS: 1 = PlayStation controllers through SDL3 (pad_sdl.h;
-                           * CONTROLS "PlayStation controllers", experimental, default 0); last, so
-                           * that no other field moves */
 } LauncherConfig;
 
 /* XBOX_UNLOCK_ALL as the game runs with it (after launcher_fork_apply). */

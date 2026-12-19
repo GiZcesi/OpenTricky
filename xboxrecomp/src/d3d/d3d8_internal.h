@@ -35,10 +35,15 @@ ID3D11DeviceContext *d3d8_GetD3D11Context(void);
 IDXGISwapChain      *d3d8_GetSwapChain(void);
 ID3D11RenderTargetView *d3d8_GetDefaultRTV(void);
 ID3D11DepthStencilView *d3d8_GetDefaultDSV(void);   /* the scene depth (same size as the RTV) */
-/* An overlay over the presented image, called at each present (pump thread;
- * NULL: none; d3d8_device.c). */
-void d3d8_SetPresentImageOverlay(int (*fn)(ID3D11Texture2D *img, ID3D11Texture2D **out,
-                                           ID3D11ShaderResourceView **out_srv));
+/* An overlay over the image shown, called at each present once the image is
+ * in the window's back buffer, before the window's captures (pump thread;
+ * NULL: none; d3d8_device.c). x, y, w, h: where the whole picture is, the
+ * bars of a framed one included; white: what the DAC palette, already
+ * applied to the image, makes of 1. Also called on a copy of the image a
+ * capture of it is made from (white = 1: the palette comes after). */
+typedef void (*D3D8ShownOverlay)(ID3D11RenderTargetView *rtv, UINT x, UINT y, UINT w, UINT h,
+                                 const float white[3]);
+void d3d8_SetShownOverlay(D3D8ShownOverlay fn);
 HWND                 d3d8_GetHWND(void);
 UINT                 d3d8_GetBackbufferWidth(void);
 UINT                 d3d8_GetBackbufferHeight(void);

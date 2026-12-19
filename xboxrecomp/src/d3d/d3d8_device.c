@@ -1949,17 +1949,11 @@ void d3d8_SetHostExitHook(void (*fn)(void))
     }
 }
 
-/* Called at each present on the image about to be shown (NULL: nothing):
- * returns 1 with another image in *out / *out_srv (a copy with something
- * drawn over it), else 0. Only an optional module sets it. */
-static int (*s_present_image_overlay)(ID3D11Texture2D *img, ID3D11Texture2D **out,
-                                      ID3D11ShaderResourceView **out_srv);
+/* Draws over the image shown (d3d8_internal.h; NULL: nothing). Only an
+ * optional module sets it. */
+static D3D8ShownOverlay s_shown_overlay;
 
-void d3d8_SetPresentImageOverlay(int (*fn)(ID3D11Texture2D *img, ID3D11Texture2D **out,
-                                           ID3D11ShaderResourceView **out_srv))
-{
-    s_present_image_overlay = fn;
-}
+void d3d8_SetShownOverlay(D3D8ShownOverlay fn) { s_shown_overlay = fn; }
 
 /* Closing the window ends the game at once: the title has no quit path of
  * its own (a console is switched off), and waiting on its threads is what
@@ -3873,6 +3867,57 @@ static void present_failed(D3D8DeviceState *s, HRESULT hr)
         gpu_fail(1, "Present", (unsigned long)hr, (unsigned long)why);
 }
 
+/* Where an image of this shape goes in a w x h window: centred, as large as
+ * it fits. */
+static void shown_rect(UINT w, UINT h, double aspect, UINT *rx, UINT *ry, UINT *rw, UINT *rh)
+{
+    if ((double)w / (double)h > aspect) {
+        *rh = h; *rw = (UINT)(h * aspect + 0.5);
+    } else {
+        *rw = w; *rh = (UINT)(w / aspect + 0.5);
+    }
+    if (*rw > w) *rw = w;
+    if (*rh > h) *rh = h;
+    *rx = (w - *rw) / 2;
+    *ry = (h - *rh) / 2;
+}
+
+/* What the DAC palette makes of white. */
+static void dac_white(float white[3])
+{
+    unsigned char lut[256][3];
+    int i;
+    white[0] = white[1] = white[2] = 1.0f;
+    if (!dac_active()) return;
+    dac_lut_copy(lut);
+    for (i = 0; i < 3; i++) white[i] = (float)lut[255][i] / 255.0f;
+}
+
+/* A copy of img with the overlay of the shown image over it, for a capture
+ * of the image itself (the palette comes after, as for the image); NULL if
+ * it cannot be made. */
+static ID3D11Texture2D *overlay_copy(D3D8DeviceState *s, ID3D11Texture2D *img)
+{
+    static const float one[3] = { 1.0f, 1.0f, 1.0f };
+    ID3D11Texture2D *t = NULL;
+    ID3D11RenderTargetView *rtv = NULL;
+    D3D11_TEXTURE2D_DESC d;
+    ID3D11Texture2D_GetDesc(img, &d);
+    d.Usage = D3D11_USAGE_DEFAULT;
+    d.BindFlags = D3D11_BIND_RENDER_TARGET;
+    d.CPUAccessFlags = 0;
+    d.MiscFlags = 0;
+    if (FAILED(ID3D11Device_CreateTexture2D(s->d3d11_device, &d, NULL, &t))) return NULL;
+    if (FAILED(ID3D11Device_CreateRenderTargetView(s->d3d11_device, (ID3D11Resource *)t, NULL, &rtv))) {
+        ID3D11Texture2D_Release(t);
+        return NULL;
+    }
+    ID3D11DeviceContext_CopyResource(s->d3d11_context, (ID3D11Resource *)t, (ID3D11Resource *)img);
+    s_shown_overlay(rtv, 0, 0, d.Width, d.Height, one);
+    ID3D11RenderTargetView_Release(rtv);
+    return t;
+}
+
 static HRESULT host_present_impl(void)
 {
     D3D8DeviceState *s = &g_device_state;
@@ -3893,11 +3938,6 @@ static HRESULT host_present_impl(void)
         prev_frame_update(s);           /* before the post: the chrome reads the title's frame */
         if (g_gpuprof_on) gpuprof_end();
         present_source(&img, &img_srv); /* scene_tex, or the post chain's output */
-        if (s_present_image_overlay) {   /* fork: an optional overlay over the shown image (d3d8_SetPresentImageOverlay) */
-            ID3D11Texture2D *ov;
-            ID3D11ShaderResourceView *ov_srv;
-            if (s_present_image_overlay(img, &ov, &ov_srv)) { img = ov; img_srv = ov_srv; }
-        }
 
         shown_shots_begin();            /* F12 / Shift+F12 (before the internal one) */
         /* A screenshot, if one was asked for. */
@@ -3908,7 +3948,9 @@ static HRESULT host_present_impl(void)
             s_shot_path[0] = 0;
             LeaveCriticalSection(&s_shot_lock);
             if (path[0]) {
-                HRESULT sh = save_scene_png(s, img, path);
+                ID3D11Texture2D *with = s_shown_overlay ? overlay_copy(s, img) : NULL;
+                HRESULT sh = save_scene_png(s, with ? with : img, path);
+                if (with) ID3D11Texture2D_Release(with);
                 d3d8_HostToast(SUCCEEDED(sh) ? L"Screenshot saved" : L"Screenshot failed");
                 if (d3d8_veil_wanted())     /* fork: which side of an A/B pair */
                     fprintf(stderr, "D3D8: screenshot %ls: 0x%08lX (veil %s)\n", path,
@@ -3920,17 +3962,8 @@ static HRESULT host_present_impl(void)
 
         host_output_resize();
         if (s->swap_rtv && s->swap_tex && s->swap_w && s->swap_h) {
-            const double aspect = present_aspect();
             UINT w = s->swap_w, h = s->swap_h, rw, rh, rx, ry;
-            if ((double)w / (double)h > aspect) {
-                rh = h; rw = (UINT)(h * aspect + 0.5);
-            } else {
-                rw = w; rh = (UINT)(w / aspect + 0.5);
-            }
-            if (rw > w) rw = w;
-            if (rh > h) rh = h;
-            rx = (w - rw) / 2;
-            ry = (h - rh) / 2;
+            shown_rect(w, h, present_aspect(), &rx, &ry, &rw, &rh);
             if (rw != w || rh != h) {
                 static const FLOAT black[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
                 ID3D11DeviceContext_ClearRenderTargetView(ctx, s->swap_rtv, black);
@@ -3949,6 +3982,12 @@ static HRESULT host_present_impl(void)
                 blit_draw_lut(img_srv, s->swap_rtv, &vp, lut);
             }
             if (g_gpuprof_on) gpuprof_end();
+            if (s_shown_overlay) {      /* fork: over the whole picture, whatever its frame */
+                float white[3];
+                shown_rect(w, h, d3d8_HostAspect(), &rx, &ry, &rw, &rh);
+                dac_white(white);
+                s_shown_overlay(s->swap_rtv, rx, ry, rw, rh, white);
+            }
             shown_shots_present(s);     /* the image shown, as presented */
         }
     }

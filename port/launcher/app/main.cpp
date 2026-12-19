@@ -73,17 +73,20 @@
 
 #include "RmlUi_Platform_SDL.h"
 #include "RmlUi_Renderer_GL3.h"
+#include "ot_pads.h"
 #include "ot_render.h"
 /* The default font engine's handle (its glyphs: the capitals' height, layout_tokens). */
 #include "../../third_party/rmlui/Source/Core/FontEngineDefault/FontFaceHandleDefault.h"
 #include "ot_util.h"
 #include "ot_update.h"
 #include "ot_install.h"
+#include "ot_playtime.h"
 
 extern "C" {
 #include "ot_disc.h"
 #include "ot_image.h"
 #include "ot_theme.h"
+#include "pad_route.h"
 #include "settings.h"
 #include "version.h"
 }
@@ -101,6 +104,7 @@ const char k_whatsnew[] =
 const char *const k_url_releases = "https://github.com/GiZcesi/OpenTricky/releases";
 const char *const k_url_github = "https://github.com/GiZcesi/OpenTricky";
 const char *const k_url_kofi = "https://ko-fi.com/giz_music";
+const char *const k_url_discord = "https://discord.gg/r38sThsqnj";     /* OpenTricky's Discord server */
 /* The list of releases (pre-releases included: the channel picks among them). */
 const char *const k_url_api_releases = "https://api.github.com/repos/GiZcesi/OpenTricky/releases?per_page=10";
 const double k_update_wait_ms = 3000;      /* an answer later than this is not shown (the cache keeps it) */
@@ -313,6 +317,8 @@ struct App {
     Rml::String notes_version, notes_title;
     std::vector<NoteSec> notes;
     OtNotes installed_notes;          /* the block built into the exe */
+
+    Rml::String played;               /* the home page: how long SSX Tricky was played (ot_playtime.h), "" under a minute */
 
     /* Is there a newer version (ot_update.h)? */
     Rml::String upd_state;            /* "" = the version alone, "latest", "update" */
@@ -599,8 +605,6 @@ std::string row_note(int id)
          * stays the player's. On is every preset's value. */
         if (SDL_strcasecmp(settings_get(g.set, S_VSYNC), "off") != 0) return "";
         return "Off: uneven motion and tearing. On is recommended: it adds very little input delay.";
-    case S_PS_CONTROLLERS:
-        return "DualShock 4 and DualSense only.";
     case S_SHOW_FPS:
         if (settings_get_bool(g.set, S_SHOW_FPS) && fullscreen_mode())
             return "Not seen in fullscreen: the title bar shows only in a window.";
@@ -764,6 +768,9 @@ void step_value(int id, int dir)
     switch (d->type) {
     case SETTING_BOOL:
         settings_set(g.set, id, settings_get_bool(g.set, id) ? "0" : "1");
+        if (id == S_SKIP_LAUNCHER)       /* a player found it on after an update: what turned it, next time */
+            otlog("settings: Skip launcher turned %s (%s)", settings_get_bool(g.set, id) ? "on" : "off",
+                  g.mouse_click ? "mouse" : g.pad_active ? "controller" : "keyboard");
         break;
     case SETTING_CHOICE: {
         int i = settings_choice_index(g.set, id);
@@ -807,7 +814,7 @@ bool save_settings_file()
         otlog("settings: could not write %s", g.ini_write.c_str());
         return false;
     }
-    otlog("settings written");
+    otlog("settings written%s", settings_get_bool(g.set, S_SKIP_LAUNCHER) ? ": Skip launcher on" : "");
     if (!g.ini_note.empty() && !g.deck_note) {   /* the file is now as this version writes it */
         g.ini_note = "";
         if (g.model) g.model.DirtyVariable("ini_note");
@@ -2341,12 +2348,16 @@ void set_crash(const OtCrashReport &r, int code)
     for (const char *v : { "crash_head", "crash_text", "crash_when", "crash_version" }) g.model.DirtyVariable(v);
 }
 
-/* A PlayStation controller the game reads with its PlayStation controllers
- * setting (port/src/pad_sdl.c): a DualShock 4 or a DualSense, not a
- * DualShock 3 (the launcher's own button pictures count it too). */
-static bool pad_is_ps_game(SDL_GamepadType t)
+static bool pad_is_ps(SDL_GamepadType t)
 {
-    return t == SDL_GAMEPAD_TYPE_PS4 || t == SDL_GAMEPAD_TYPE_PS5;
+    return t == SDL_GAMEPAD_TYPE_PS3 || t == SDL_GAMEPAD_TYPE_PS4 || t == SDL_GAMEPAD_TYPE_PS5;
+}
+
+/* A PlayStation controller the game reads as one (ot_pads.h): not one that
+ * Steam Input or another tool shows it as an Xbox controller. */
+static bool pad_is_ps_game(SDL_JoystickID id)
+{
+    return pad_is_ps(SDL_GetGamepadTypeForID(id)) && ot_pad_game_reads(id);
 }
 
 /* The game will most likely be played with a PlayStation controller: the
@@ -2354,16 +2365,29 @@ static bool pad_is_ps_game(SDL_GamepadType t)
  * pressed, the controllers plugged in are all such ones. */
 bool pad_in_use_is_ps()
 {
+    if (pad_route_tool()) return false;
     if (g.pad_pressed) return g.pad_game_ps;
     int n = 0;
     bool ps = false, other = false;
     SDL_JoystickID *ids = SDL_GetGamepads(&n);
     for (int i = 0; ids && i < n; i++) {
-        if (pad_is_ps_game(SDL_GetGamepadTypeForID(ids[i]))) ps = true;
+        if (pad_is_ps_game(ids[i])) ps = true;
         else other = true;
     }
     SDL_free(ids);
     return ps && !other;
+}
+
+/* The time played (ot_playtime.h): its file, beside settings.ini; the home page's words, read again as they change. */
+std::string ini_dir();
+std::string playtime_file() { return ini_dir() + "playtime.txt"; }
+void playtime_show()
+{
+    long long t = ot_playtime_total(playtime_file());
+    std::string w = ot_playtime_words(t);
+    if (w == std::string(g.played)) return;
+    g.played = w;
+    if (g.model) g.model.DirtyVariable("played");
 }
 
 bool play()
@@ -2417,11 +2441,10 @@ bool play()
     }
     SDL_Environment *env = SDL_CreateEnvironment(true);
     SDL_SetEnvironmentVariable(env, "OPENTRICKY_LAUNCHER", "1", true);   /* the crash screen is the launcher's */
-    /* Button style Auto, PlayStation controllers on (experimental): the
-     * game's buttons drawn as the controller in use. The game picks its
-     * style once, at start; a variable already set (tests) is kept. */
-    if (settings_choice_index(g.set, S_BUTTON_STYLE) == 0 && settings_get_bool(g.set, S_PS_CONTROLLERS) &&
-        pad_in_use_is_ps()) {
+    /* Button style Auto: the game's buttons drawn as the controller in use.
+     * The game picks its style once, at start; a variable already set
+     * (tests) is kept. */
+    if (settings_choice_index(g.set, S_BUTTON_STYLE) == 0 && pad_in_use_is_ps()) {
         SDL_SetEnvironmentVariable(env, "XBOX_BUTTON_ICONS", "playstation", false);
         otlog("play: button style Auto, PlayStation controller in use");
     }
@@ -2449,7 +2472,9 @@ bool play()
         show_modal("notice");
         return false;
     }
-    otlog("game started (pid %lld)", (long long)SDL_GetNumberProperty(SDL_GetProcessProperties(g.game), SDL_PROP_PROCESS_PID_NUMBER, 0));
+    const long long pid = (long long)SDL_GetNumberProperty(SDL_GetProcessProperties(g.game), SDL_PROP_PROCESS_PID_NUMBER, 0);
+    otlog("game started (pid %lld)", pid);
+    ot_playtime_begin(playtime_file(), pid);
     SDL_HideWindow(g.window);                   /* hidden while the game runs */
     return true;
 }
@@ -2593,6 +2618,29 @@ std::string desktop_dir()
     return g.base;
 }
 
+/* A web page in the browser (the launcher's links, a release's page); its address on screen when there is no browser. */
+void open_url(const std::string &url)
+{
+    if (url.empty()) return;
+    /* OT_OPENURL_FAIL: test only, as if there was no browser (Game Mode has none). */
+    if (getenv("OT_OPENURL_FAIL") || !SDL_OpenURL(url.c_str())) {
+        otlog("cannot open %s: %s", url.c_str(), getenv("OT_OPENURL_FAIL") ? "test" : SDL_GetError());
+        g.notice_kick = "LINK";
+        g.notice_head = "COULDN'T OPEN THE BROWSER";
+        g.notice_text = std::string("Open this address on another device or in a browser: ") + url;
+        g.notice_file = "";
+        for (const char *v : { "notice_kick", "notice_head", "notice_text", "notice_file" }) g.model.DirtyVariable(v);
+        show_modal("notice");
+    }
+}
+
+/* One of the launcher's links: releases, github, discord, kofi. */
+void open_link(const std::string &w)
+{
+    const char *url = w == "releases" ? k_url_releases : w == "github" ? k_url_github : w == "kofi" ? k_url_kofi : w == "discord" ? k_url_discord : "";
+    open_url(url);
+}
+
 void open_folder(const std::string &dir)
 {
     std::string url = "file:///" + dir;
@@ -2729,7 +2777,7 @@ void dialog_action(const std::string &a)
     if (a == "restore") { close_modal(); install_start(true); return; }
     if (a == "inst_retry") { bool r = g.inst_kick == "RESTORE"; close_modal(); install_start(r); return; }
     if (a == "inst_cancel") { install_cancel(); return; }
-    if (a == "inst_page") { if (!g.upd_url.empty()) SDL_OpenURL(g.upd_url.c_str()); close_modal(); return; }
+    if (a == "inst_page") { close_modal(); open_url(g.upd_url); return; }
     if (a == "logs") { open_folder(ini_dir()); return; }
     if (a == "licences") {
         std::string f = g.prog + "THIRD-PARTY-LICENSES.txt";
@@ -2738,7 +2786,7 @@ void dialog_action(const std::string &a)
         if (!SDL_OpenURL(url.c_str())) otlog("cannot open the licences: %s", SDL_GetError());
         return;
     }
-    if (a == "github") { SDL_OpenURL(k_url_github); return; }
+    if (a == "github") { open_link("github"); return; }
     if (a == "disc_browse") { close_modal(); choose_path(S_DISC_IMAGE); return; }
     if (a == "show_file") { if (!g.notice_file.empty()) open_folder(ot_dir_of(g.notice_file)); close_modal(); return; }
     close_modal();
@@ -2896,7 +2944,7 @@ bool pad_button(int b)
 }
 
 /* Keys the launcher handles itself; others go to RmlUi. */
-bool key_down(SDL_Keycode k, SDL_Scancode sc)
+bool key_down(SDL_Keycode k, SDL_Scancode sc, bool repeat = false)
 {
     stop_wheel();
     set_pad_active(false);
@@ -2914,6 +2962,9 @@ bool key_down(SDL_Keycode k, SDL_Scancode sc)
      * the up / down arrows, which move between the fields). */
     if (g_pages.typing && g_pages.typing() && k != SDLK_ESCAPE && k != SDLK_UP && k != SDLK_DOWN && k != SDLK_RETURN &&
         k != SDLK_KP_ENTER) return false;
+    /* OK and back held down: one press. The keyboard repeats a key held, and each repeat turned a switch back (WATCH,
+     * READY) or opened and closed a question; the arrows still repeat. */
+    if (repeat && (k == SDLK_RETURN || k == SDLK_KP_ENTER || k == SDLK_SPACE || k == SDLK_ESCAPE || k == SDLK_BACKSPACE)) return true;
     switch (k) {
     case SDLK_UP: nav(N_UP); return true;
     case SDLK_DOWN: nav(N_DOWN); return true;
@@ -3109,6 +3160,12 @@ void script_step()
             g.ctx->ProcessKeyDown(RmlSDL::ConvertKey(key), 0);
             g.ctx->ProcessKeyUp(RmlSDL::ConvertKey(key), 0);
         }
+    } else if (a == "hold") {                  /* hold:<enter|space|esc>: the press and five repeats */
+        SDL_Event e{};
+        e.type = SDL_EVENT_KEY_DOWN;
+        e.key.key = b == "space" ? SDLK_SPACE : b == "esc" ? SDLK_ESCAPE : SDLK_RETURN;
+        e.key.down = true;
+        for (int i = 0; i < 6; i++) { e.key.repeat = i > 0; SDL_PushEvent(&e); }
     } else if (a == "p") {
         static const struct { const char *n; int b; } m[] = {
             { "a", SDL_GAMEPAD_BUTTON_SOUTH }, { "b", SDL_GAMEPAD_BUTTON_EAST }, { "x", SDL_GAMEPAD_BUTTON_WEST },
@@ -3285,6 +3342,7 @@ bool build_model()
     c.Bind("notes_title", &g.notes_title);
     c.Bind("notes", &g.notes);
     c.Bind("upd_state", &g.upd_state);
+    c.Bind("played", &g.played);
     c.Bind("upd_view", &g.upd_view);
     for (auto &b : std::initializer_list<std::pair<const char *, Rml::String *>>{
              { "inst_kick", &g.inst_kick }, { "inst_head", &g.inst_head }, { "inst_text", &g.inst_text }, { "inst_phase", &g.inst_phase },
@@ -3370,20 +3428,7 @@ bool build_model()
         show_page(p);
     });
     c.BindEventCallback("open", [](Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &a) {
-        if (a.empty()) return;
-        Rml::String w = a[0].Get<Rml::String>();
-        const char *url = w == "releases" ? k_url_releases : w == "github" ? k_url_github : w == "kofi" ? k_url_kofi : nullptr;
-        if (!url) return;
-        /* OT_OPENURL_FAIL: test only, as if there was no browser (Game Mode has none). */
-        if (getenv("OT_OPENURL_FAIL") || !SDL_OpenURL(url)) {
-            otlog("cannot open %s: %s", url, getenv("OT_OPENURL_FAIL") ? "test" : SDL_GetError());
-            g.notice_kick = "LINK";
-            g.notice_head = "COULDN'T OPEN THE BROWSER";
-            g.notice_text = std::string("Open this address on another device or in a browser: ") + url;
-            g.notice_file = "";
-            for (const char *v : { "notice_kick", "notice_head", "notice_text", "notice_file" }) g.model.DirtyVariable(v);
-            show_modal("notice");
-        }
+        if (!a.empty()) open_link(a[0].Get<Rml::String>());
     });
     c.BindEventCallback("dlg", [](Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &a) {
         if (!a.empty()) dialog_action(a[0].Get<Rml::String>());
@@ -3479,8 +3524,10 @@ struct UpdateJob {
     OtUpdateResult r;
 };
 std::shared_ptr<UpdateJob> g_update_job;
+std::shared_ptr<OtInstallState> g_install;      /* a newer version being installed, or a Restore (further down) */
 bool g_update_job_manual = false;     /* the running check is the player's (or the player clicked during it) */
 bool g_update_late_logged = false;
+bool g_update_again = false;          /* the running check is one of a launcher left open (update_again) */
 const double k_update_manual_wait_ms = 10000;
 const double k_update_click_gap_ms = 60000;     /* clicks reach GitHub once a minute at most (the cache answers between) */
 
@@ -3653,9 +3700,28 @@ void update_start(bool manual)
     if (manual) update_apply();         /* "Checking..." */
 }
 
+bool update_checking() { return g_update_job != nullptr; }
+
+/* A launcher left open (an evening on the Online page): every 10 minutes the list is read again -- the cache within its 6
+ * hours, then GitHub --, nothing when Check for updates is on Never. Quiet, as the check at start. */
+const double k_update_again_ms = 600000;
+void update_again()
+{
+    static double at = 0;
+    double t = now_ms();
+    if (at > 0 && t < at) return;
+    bool first = at == 0;
+    at = t + k_update_again_ms;
+    if (first || !g.upd_started || update_checking() || updates_off() || g_install) return;   /* the check at start is its own */
+    g.upd_started = false;
+    g_update_again = true;
+    update_start();
+}
+
 /* From the main loop: takes the answer when it is there. */
 void update_poll()
 {
+    update_again();
     static bool just = false;                 /* the minute after a Check now ends: the row comes back */
     if (just != update_just_checked()) { just = !just; update_row_refresh(); }
     if (!g_update_job) return;
@@ -3675,6 +3741,8 @@ void update_poll()
     g_update_job.reset();
     bool manual = g_update_job_manual;
     g_update_job_manual = false;
+    bool again = g_update_again;
+    g_update_again = false;
     otlog("updates: %s, %s, after %.0f ms (%d releases)%s", r.ok ? "read" : "nothing", r.source.c_str(), waited,
           (int)r.releases.size(), manual ? " (Check now)" : "");
     if (!r.ok) {
@@ -3685,7 +3753,7 @@ void update_poll()
         }
         return;
     }
-    if (!manual && waited > k_update_wait_ms + 250) {      /* the main loop looks every 100 ms at most */
+    if (!manual && !again && waited > k_update_wait_ms + 250) {      /* the main loop looks every 100 ms at most */
         otlog("updates: too late to be shown");
         return;
     }
@@ -3706,7 +3774,6 @@ void update_settings_changed()
  * then). The dialog "update" shows the steps; on success the new launcher
  * is started and this one closes. */
 
-std::shared_ptr<OtInstallState> g_install;
 bool g_install_restore = false;
 bool g_quit_after_install = false;
 std::string g_install_version;
@@ -3775,7 +3842,7 @@ void install_start(bool restore)
         }
         if (!zip) {             /* nothing to install: the release's page */
             otlog("updates: %s has no zip, its page opens", r->tag.c_str());
-            if (!g.upd_url.empty()) SDL_OpenURL(g.upd_url.c_str());
+            open_url(g.upd_url);
             return;
         }
         req.zip_name = zip->name;
@@ -4097,7 +4164,11 @@ int main(int argc, char **argv)
         else if (a == "--updates-url") g.upd_test_url = next();
         else if (a == "--updates-fail-at") g.inst_test_fail_at = next();   /* tests: an install that fails there */
         else if (a == "--updates-kill-at") g.inst_test_kill_at = next();   /* tests: an install cut there (OtInstallRequest) */
-        else if (a == "--updated" || a == "--restored") { g.started_restored = a == "--restored"; g.started_after = next(); }
+        else if (a == "--updated" || a == "--restored") {   /* just updated or put back: the launcher shows, Skip launcher or not */
+            g.started_restored = a == "--restored";
+            g.started_after = next();
+            no_skip = true;
+        }
         else if (g_pages.arg && g_pages.arg(a, next)) {}   /* an option of an extra page */
         else if (a == "--script") {
             std::string s = next();
@@ -4385,7 +4456,7 @@ int main(int argc, char **argv)
     /* Every controller is opened (a Steam Deck's own and a plugged one): any
      * button works; the stick that moves the focus is the one of the
      * controller last used. */
-    std::vector<SDL_Gamepad *> pads;
+    OtPads pads;
     SDL_JoystickID pad_last = 0;
     bool first = true;
     int frames = 0;
@@ -4410,29 +4481,21 @@ int main(int argc, char **argv)
                 else otlog("close asked during an install: it finishes first");
                 break;
             case SDL_EVENT_KEY_DOWN:
-                if (!key_down(ev.key.key, ev.key.scancode)) RmlSDL::InputEventHandler(g.ctx, g.window, ev);
+                if (!key_down(ev.key.key, ev.key.scancode, ev.key.repeat)) RmlSDL::InputEventHandler(g.ctx, g.window, ev);
                 break;
             case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
                 fit_window(ev.window.data1, ev.window.data2);
                 break;
             case SDL_EVENT_GAMEPAD_ADDED: {
-                bool open = false;
-                for (SDL_Gamepad *p : pads) open = open || SDL_GetGamepadID(p) == ev.gdevice.which;
-                if (open) break;
-                SDL_Gamepad *p = SDL_OpenGamepad(ev.gdevice.which);
-                if (p) pads.push_back(p);
+                SDL_Gamepad *p = nullptr;
+                if (!pads.add(ev.gdevice.which, &p)) break;
                 if (p && !pad_last) pad_last = ev.gdevice.which;
-                otlog("controller: %s (%d open)", p ? SDL_GetGamepadName(p) : "?", (int)pads.size());
+                otlog("controller: %s (%d open)", p ? SDL_GetGamepadName(p) : "?", (int)pads.open.size());
                 break;
             }
             case SDL_EVENT_GAMEPAD_REMOVED:
-                for (size_t i = 0; i < pads.size(); i++)
-                    if (SDL_GetGamepadID(pads[i]) == ev.gdevice.which) {
-                        SDL_CloseGamepad(pads[i]);
-                        pads.erase(pads.begin() + (long)i);
-                        break;
-                    }
-                if (pad_last == ev.gdevice.which) pad_last = pads.empty() ? 0 : SDL_GetGamepadID(pads[0]);
+                pads.remove(ev.gdevice.which);
+                if (pad_last == ev.gdevice.which) pad_last = pads.open.empty() ? 0 : SDL_GetGamepadID(pads.open[0]);
                 break;
             case SDL_EVENT_GAMEPAD_AXIS_MOTION:
                 if (ev.gaxis.value > 20000 || ev.gaxis.value < -20000) pad_last = ev.gaxis.which;
@@ -4440,9 +4503,8 @@ int main(int argc, char **argv)
                 break;
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN: {
                 if (ev.gbutton.which) pad_last = ev.gbutton.which;      /* 0: a test step's button */
-                SDL_GamepadType t = SDL_GetGamepadTypeForID(ev.gbutton.which);
-                g.pad_is_ps = t == SDL_GAMEPAD_TYPE_PS3 || t == SDL_GAMEPAD_TYPE_PS4 || t == SDL_GAMEPAD_TYPE_PS5;
-                g.pad_game_ps = pad_is_ps_game(t);
+                g.pad_is_ps = pad_is_ps(SDL_GetGamepadTypeForID(ev.gbutton.which));
+                g.pad_game_ps = pad_is_ps_game(ev.gbutton.which);
                 g.pad_pressed = true;
                 update_hint_style();
                 if (!g.game) pad_button(ev.gbutton.button);
@@ -4476,9 +4538,11 @@ int main(int argc, char **argv)
         }
         if (g.game) {
             int code = 0;
+            if (int n = pads.lend()) otlog("controllers left to the game: %d", n);
             if (SDL_WaitProcess(g.game, false, &code)) {
                 SDL_DestroyProcess(g.game);
                 g.game = nullptr;
+                if (int n = pads.take_back()) otlog("controllers taken back: %d", n);
                 game_ended(code);
             } else {
                 if (g_pages.tick_hidden) g_pages.tick_hidden();
@@ -4492,6 +4556,7 @@ int main(int argc, char **argv)
         stick_update(pad_last ? SDL_GetGamepadFromID(pad_last) : nullptr);
         dialog_poll();
         update_poll();
+        playtime_show();
         install_poll();
         if (g_pages.poll) g_pages.poll();
         script_step();
@@ -4565,6 +4630,12 @@ int main(int argc, char **argv)
             }
             first = false;
             if (!g.skip_mode) update_start();      /* after the first frame: never in its way */
+            if (!g.game && ot_playtime_resume(playtime_file())) otlog("time played: a game still runs from before: timed again");
+            {
+                std::string note;
+                OtPlayFile f = ot_playtime_load(playtime_file(), &note);
+                otlog("time played: %lld min%s%s", f.total_ms / 60000, note.empty() ? "" : "; its file: ", note.c_str());
+            }
             if (g.recovered && g.modal.empty()) {
                 show_modal("notice");             /* its texts were set at start (ot_install_recover) */
             } else if (!g.started_after.empty() && g.modal.empty()) {
@@ -4608,7 +4679,7 @@ int main(int argc, char **argv)
         SDL_DestroyProcess(g.game);
         g.game = nullptr;
     }
-    for (SDL_Gamepad *p : pads) SDL_CloseGamepad(p);
+    for (SDL_Gamepad *p : pads.open) SDL_CloseGamepad(p);
     if (g_pages.shutdown) g_pages.shutdown();
     g.ctx = nullptr;
     Rml::Shutdown();
@@ -4620,5 +4691,6 @@ int main(int argc, char **argv)
     SDL_Quit();
     free(g.set);
     instance_unlock();
+    ot_playtime_finish();                       /* a game still running: timed to its end, without a window */
     return 0;
 }

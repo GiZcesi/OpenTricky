@@ -12,27 +12,29 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "pad_route.h"
 #include "pad_sdl.h"
 
 int padsdl_on(void)
 {
+#ifdef SSX_HAVE_SDL3
     static int v = -1;
     if (v < 0) {
-        const char *e = getenv("XBOX_PS_PADS");
-        v = e && e[0] == '1';
-#ifndef SSX_HAVE_SDL3
-        if (v) fprintf(stderr, "[PAD] PlayStation controllers: not in this build (SSX_PS_PADS=OFF)\n");
-        v = 0;
-#endif
+        const char *e = getenv("XBOX_SDL_PADS");
+        v = !(e && e[0] == '0');
     }
     return v;
+#else
+    return 0;
+#endif
 }
 
 #ifdef SSX_HAVE_SDL3
 #include <objbase.h>
 #include <SDL3/SDL.h>
 
-#define POLL_MS 2               /* the pad thread's period (timeBeginPeriod(1) in main.c) */
+#define POLL_MS 2               /* the pad thread's period (timeBeginPeriod(1) in main.c) ... */
+#define IDLE_MS 50              /* ... and with no pad to read */
 #define SCAN_MS 1000            /* pads plugged in or unplugged: looked for this often */
 #define RUMBLE_MS 500           /* each rumble request lasts this long ... */
 #define RUMBLE_RENEW_MS 200     /* ... and is renewed this often while it is not 0, 0 */
@@ -49,6 +51,7 @@ static WORD s_req[PADSDL_SLOTS][2];             /* rumble asked by the game */
 static int s_req_new[PADSDL_SLOTS];
 static int s_player[PADSDL_SLOTS];              /* player lights asked by the game */
 static int s_player_new[PADSDL_SLOTS];
+static int s_tool;                              /* a tool shows them as Xbox ones: none is read here */
 static volatile LONG s_started = 0;
 static volatile LONG s_quit = 0, s_quit_done = 0;
 static volatile DWORD s_thread_id;
@@ -59,26 +62,35 @@ static SDL_Gamepad *s_pad[PADSDL_SLOTS];
 static DWORD s_pad_id[PADSDL_SLOTS];
 static WORD s_rumble[PADSDL_SLOTS][2];
 static DWORD s_rumble_at[PADSDL_SLOTS];
+static int s_left;                              /* the last scan left the pads to a tool */
 
-static int is_playstation(SDL_GamepadType t)
+/* Is this controller, one SDL sees, for the game to read here (pad_route.h)?
+ * Every one the launcher can be driven with is, but those XInput gives. */
+static int is_ours(SDL_JoystickID id)
 {
-    return t == SDL_GAMEPAD_TYPE_PS4 || t == SDL_GAMEPAD_TYPE_PS5;
+    SDL_GamepadType t = SDL_GetRealGamepadTypeForID(id);
+    return !pad_route_xinput(SDL_GetGamepadPathForID(id), SDL_GetGamepadVendorForID(id), SDL_GetGamepadProductForID(id),
+                             t == SDL_GAMEPAD_TYPE_XBOX360 || t == SDL_GAMEPAD_TYPE_XBOXONE);
 }
 
-/* Before SDL_Init, above whatever the environment says: SDL reaches the
- * PlayStation pads through its HIDAPI drivers for them and nothing else. Its
- * XInput, DirectInput, raw input, Windows.Gaming.Input and GameInput back
- * ends stay off, so the Xbox controllers are left to the game's own XInput
- * reads: SDL never enumerates, opens or reads them. Nor does SDL take the
+/* Before SDL_Init, above whatever the environment says. SDL finds the
+ * controllers as it does in the launcher (its HIDAPI drivers and DirectInput,
+ * its own defaults), less what would reach an Xbox controller: its XInput, raw
+ * input, Windows.Gaming.Input and GameInput back ends and its HIDAPI drivers
+ * for the Xbox controllers stay off, and so does its driver for the Flydigi
+ * ones, which take orders through it and play through XInput. Those are left
+ * to the game's own XInput reads: SDL never opens them. Nor does SDL take the
  * process's Ctrl+C / termination signals. */
 static void set_hints(void)
 {
     static const struct { const char *name, *value; } k[] = {
-        { SDL_HINT_JOYSTICK_HIDAPI, "0" },          /* every HIDAPI driver off, ... */
-        { SDL_HINT_JOYSTICK_HIDAPI_PS4, "1" },      /* ... but the DualShock 4's */
-        { SDL_HINT_JOYSTICK_HIDAPI_PS5, "1" },      /* ... and the DualSense's */
+        { SDL_HINT_JOYSTICK_HIDAPI_XBOX, "0" },
+        { SDL_HINT_JOYSTICK_HIDAPI_XBOX_360, "0" },
+        { SDL_HINT_JOYSTICK_HIDAPI_XBOX_360_WIRELESS, "0" },
+        { SDL_HINT_JOYSTICK_HIDAPI_XBOX_ONE, "0" },
+        { SDL_HINT_JOYSTICK_HIDAPI_GIP, "0" },
+        { SDL_HINT_JOYSTICK_HIDAPI_FLYDIGI, "0" },
         { SDL_HINT_XINPUT_ENABLED, "0" },
-        { SDL_HINT_JOYSTICK_DIRECTINPUT, "0" },
         { SDL_HINT_JOYSTICK_RAWINPUT, "0" },
         { SDL_HINT_JOYSTICK_WGI, "0" },
         { SDL_HINT_JOYSTICK_GAMEINPUT, "0" },
@@ -118,11 +130,6 @@ static void no_events(void)
     SDL_SetEventEnabled(SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED, false);
 }
 
-static const char *type_name(SDL_GamepadType t)
-{
-    return is_playstation(t) ? "PlayStation" : "not used";
-}
-
 static const char *or_unknown(const char *s) { return s ? s : "?"; }
 
 /* One line for bug reports: the controllers SDL sees, each time the list changes. */
@@ -138,32 +145,62 @@ static void log_list(void)
         last_sig = sig;
         fprintf(stderr, "[PAD] controllers seen by SDL: %d", count);
         for (j = 0; ids && j < count; j++)
-            fprintf(stderr, " [%s: %s]", or_unknown(SDL_GetGamepadNameForID(ids[j])),
-                    type_name(SDL_GetGamepadTypeForID(ids[j])));
+            fprintf(stderr, " [%s %04X:%04X%s]", or_unknown(SDL_GetGamepadNameForID(ids[j])),
+                    SDL_GetGamepadVendorForID(ids[j]), SDL_GetGamepadProductForID(ids[j]),
+                    is_ours(ids[j]) ? "" : ": through XInput");
         fprintf(stderr, "\n");
         fflush(stderr);
     }
     SDL_free(ids);
 }
 
-/* Pads unplugged are closed and their slot freed; PlayStation pads plugged
- * in are opened into the first free slot. No pad ever changes slot. */
+static void close_pad(int i)
+{
+    SDL_CloseGamepad(s_pad[i]);
+    s_pad[i] = NULL;
+    s_pad_id[i] = 0;
+}
+
+/* A tool that plugs in a virtual Xbox controller (pad_route.h): looked for
+ * before SDL starts, then only while there is something to read here. One
+ * line per change. */
+static const char *tool_now(void)
+{
+    static const char *last = NULL;
+    const char *tool = pad_route_tool();
+    if (tool != last) {
+        if (tool) fprintf(stderr, "[PAD] %s is plugged in: the controllers are read through XInput only\n", tool);
+        else fprintf(stderr, "[PAD] no virtual Xbox controller any more\n");
+        fflush(stderr);
+        last = tool;
+    }
+    return tool;
+}
+
+/* Pads unplugged are closed and their slot freed; the pads plugged in that
+ * are for the game to read here are opened into the first free slot. No pad
+ * ever changes slot. */
 static void scan(void)
 {
-    int i, count = 0, j;
+    int i, count = 0, j, ours = 0;
     SDL_JoystickID *ids;
     for (i = 0; i < PADSDL_SLOTS; i++)
         if (s_pad[i] && !SDL_GamepadConnected(s_pad[i])) {
             fprintf(stderr, "[PAD] %s disconnected (slot %d)\n", or_unknown(SDL_GetGamepadName(s_pad[i])), i);
-            SDL_CloseGamepad(s_pad[i]);
-            s_pad[i] = NULL;
-            s_pad_id[i] = 0;
+            close_pad(i);
         }
     log_list();
     ids = SDL_GetGamepads(&count);
-    for (j = 0; ids && j < count; j++) {
+    for (j = 0; ids && j < count; j++) ours += is_ours(ids[j]);
+    s_left = ours && tool_now();
+    if (s_left) {
+        for (i = 0; i < PADSDL_SLOTS; i++)
+            if (s_pad[i]) close_pad(i);
+        ours = 0;
+    }
+    for (j = 0; ours && j < count; j++) {
         int open = 0, slot = -1;
-        if (!is_playstation(SDL_GetGamepadTypeForID(ids[j]))) continue;
+        if (!is_ours(ids[j])) continue;
         for (i = 0; i < PADSDL_SLOTS; i++) {
             if (s_pad[i] && s_pad_id[i] == (DWORD)ids[j]) open = 1;
             if (!s_pad[i] && slot < 0) slot = i;
@@ -171,7 +208,7 @@ static void scan(void)
         if (open || slot < 0) continue;
         s_pad[slot] = SDL_OpenGamepad(ids[j]);
         if (s_pad[slot]) {
-            fprintf(stderr, "[PAD] %s connected (PlayStation, slot %d)\n", or_unknown(SDL_GetGamepadName(s_pad[slot])), slot);
+            fprintf(stderr, "[PAD] %s connected (slot %d)\n", or_unknown(SDL_GetGamepadName(s_pad[slot])), slot);
             s_pad_id[slot] = (DWORD)ids[j];
             s_rumble[slot][0] = s_rumble[slot][1] = 0;
             s_rumble_at[slot] = 0;
@@ -232,49 +269,65 @@ static void quit_pads(void)
     for (i = 0; i < PADSDL_SLOTS; i++)
         if (s_pad[i]) {
             SDL_RumbleGamepad(s_pad[i], 0, 0, 0);
-            SDL_CloseGamepad(s_pad[i]);
-            s_pad[i] = NULL;
-            s_pad_id[i] = 0;
+            close_pad(i);
             n++;
         }
     AcquireSRWLockExclusive(&s_lock);
     memset(s_id, 0, sizeof s_id);
     ReleaseSRWLockExclusive(&s_lock);
-    fprintf(stderr, "[PAD] PlayStation controllers closed (%d), motors stopped\n", n);
+    fprintf(stderr, "[PAD] controllers closed (%d), motors stopped\n", n);
     fflush(stderr);
+}
+
+static int sdl_start(void)
+{
+    set_hints();
+    if (!SDL_Init(SDL_INIT_GAMEPAD)) {
+        fprintf(stderr, "[PAD] SDL does not start, XInput controllers only: %s\n", SDL_GetError());
+        fflush(stderr);
+        return 0;
+    }
+    no_events();
+    fprintf(stderr, "[PAD] SDL %d.%d.%d up: the controllers XInput does not give are read too\n",
+            SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION);
+    fflush(stderr);
+    return 1;
 }
 
 static DWORD WINAPI pad_thread(LPVOID arg)
 {
     DWORD scan_at = 0;
+    int up = 0;                         /* SDL started */
     (void)arg;
     s_thread_id = GetCurrentThreadId();
     /* The game's own choice (XAudio2, D3D), so SDL keeps it on this thread. */
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     system_dlls();
-    set_hints();
-    if (!SDL_Init(SDL_INIT_GAMEPAD)) {
-        fprintf(stderr, "[PAD] PlayStation controllers unavailable: %s\n", SDL_GetError());
-        fflush(stderr);
-        InterlockedExchange(&s_quit_done, 1);
-        return 0;
-    }
-    no_events();
-    fprintf(stderr, "[PAD] PlayStation controllers on (experimental), SDL %d.%d.%d\n",
-            SDL_MAJOR_VERSION, SDL_MINOR_VERSION, SDL_MICRO_VERSION);
-    fflush(stderr);
     for (;;) {
         DWORD now = GetTickCount();
         DWORD id[PADSDL_SLOTS];
         XINPUT_GAMEPAD snap[PADSDL_SLOTS];
         char name[PADSDL_SLOTS][NAME_LEN];
         WORD req[PADSDL_SLOTS][2];
-        int req_new[PADSDL_SLOTS], player[PADSDL_SLOTS], player_new[PADSDL_SLOTS], i;
+        int req_new[PADSDL_SLOTS], player[PADSDL_SLOTS], player_new[PADSDL_SLOTS], i, n = 0;
 
         if (s_quit) {
-            quit_pads();
+            if (up) quit_pads();
             InterlockedExchange(&s_quit_done, 1);
             return 0;
+        }
+        /* A tool is already at work when the game starts: SDL is not started
+         * for as long as it is (it would ask the real controllers questions) */
+        if (!up) {
+            if (scan_at && now - scan_at < SCAN_MS) { Sleep(IDLE_MS); continue; }
+            scan_at = now ? now : 1;
+            if (tool_now()) continue;
+            if (!sdl_start()) {
+                InterlockedExchange(&s_quit_done, 1);
+                return 0;
+            }
+            up = 1;
+            scan_at = 0;
         }
         SDL_UpdateGamepads();
         if (!scan_at || now - scan_at >= SCAN_MS) {
@@ -286,6 +339,7 @@ static DWORD WINAPI pad_thread(LPVOID arg)
         for (i = 0; i < PADSDL_SLOTS; i++) {
             id[i] = s_pad[i] ? s_pad_id[i] : 0;
             if (!s_pad[i]) continue;
+            n++;
             read_pad(s_pad[i], &snap[i]);
             snprintf(name[i], NAME_LEN, "%s", or_unknown(SDL_GetGamepadName(s_pad[i])));
         }
@@ -301,6 +355,7 @@ static DWORD WINAPI pad_thread(LPVOID arg)
             s_id[i] = id[i];
             memcpy(s_name[i], name[i], NAME_LEN);
         }
+        s_tool = s_left;
         memcpy(s_snap, snap, sizeof snap);
         memcpy(req, s_req, sizeof req);
         memcpy(req_new, s_req_new, sizeof req_new);
@@ -326,7 +381,7 @@ static DWORD WINAPI pad_thread(LPVOID arg)
             /* the player's number on the pad (DualSense lights, DualShock 4 light bar colour) */
             if (player_new[i]) SDL_SetGamepadPlayerIndex(s_pad[i], player[i]);
         }
-        Sleep(POLL_MS);
+        Sleep(n ? POLL_MS : IDLE_MS);
     }
 }
 
@@ -340,7 +395,7 @@ static void start(void)
         t = CreateThread(NULL, 0, pad_thread, NULL, 0, NULL);
         if (t) CloseHandle(t);
         else {
-            fprintf(stderr, "[PAD] PlayStation controllers: no thread (%lu)\n", GetLastError());
+            fprintf(stderr, "[PAD] no pad thread (%lu), XInput controllers only\n", GetLastError());
             InterlockedExchange(&s_quit_done, 1);
         }
     }
@@ -357,14 +412,17 @@ int padsdl_count(void)
     return n;
 }
 
-void padsdl_list(DWORD id[PADSDL_SLOTS])
+int padsdl_list(DWORD id[PADSDL_SLOTS])
 {
+    int tool;
     memset(id, 0, sizeof(DWORD) * PADSDL_SLOTS);
-    if (!padsdl_on()) return;
+    if (!padsdl_on()) return 0;
     start();
     AcquireSRWLockShared(&s_lock);
     memcpy(id, s_id, sizeof s_id);
+    tool = s_tool;
     ReleaseSRWLockShared(&s_lock);
+    return tool;
 }
 
 BOOL padsdl_state(int slot, DWORD id, XINPUT_GAMEPAD *out)
@@ -420,8 +478,9 @@ void padsdl_name(int slot, DWORD id, char *buf, size_t size)
 void padsdl_quit(DWORD wait_ms)
 {
     DWORD t0;
-    if (!s_started) return;                         /* option off, or no pad ever asked for */
+    if (!s_started) return;                         /* turned off, or no pad ever asked for */
     if (GetCurrentThreadId() == s_thread_id) return; /* the pad thread itself crashed: leave SDL alone */
+    if (!padsdl_count()) wait_ms = 0;               /* no pad open: nothing to wait for */
     InterlockedExchange(&s_quit, 1);
     t0 = GetTickCount();
     while (!s_quit_done && GetTickCount() - t0 < wait_ms) Sleep(1);
@@ -430,7 +489,7 @@ void padsdl_quit(DWORD wait_ms)
 #else   /* built without SDL3 (-DSSX_PS_PADS=OFF) */
 
 int  padsdl_count(void) { return 0; }
-void padsdl_list(DWORD id[PADSDL_SLOTS]) { memset(id, 0, sizeof(DWORD) * PADSDL_SLOTS); }
+int  padsdl_list(DWORD id[PADSDL_SLOTS]) { memset(id, 0, sizeof(DWORD) * PADSDL_SLOTS); return 0; }
 BOOL padsdl_state(int slot, DWORD id, XINPUT_GAMEPAD *out) { (void)slot; (void)id; memset(out, 0, sizeof *out); return FALSE; }
 void padsdl_rumble(int slot, DWORD id, WORD left, WORD right) { (void)slot; (void)id; (void)left; (void)right; }
 void padsdl_set_player(int slot, DWORD id, int player) { (void)slot; (void)id; (void)player; }

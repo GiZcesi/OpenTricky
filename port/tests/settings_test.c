@@ -1217,42 +1217,59 @@ static void test_stable(void)
     settings_defaults(&A);
 }
 
-/* ── PlayStation controllers: CONTROLS > CONTROLLERS, PC, off by default, in no preset (a preset
- *    never turns it on or off), XBOX_PS_PADS; written in [Controls], read back ── */
+/* ── PlayStation controllers: the setting of 0.1.5 to 0.1.8, ignored: every controller is read. The
+ *    lines of those versions (=0 in most files) are read without an error and =0 is not written again ── */
 static void test_ps_controllers(void)
 {
     static char text[65536];
+    static const char f_off[] = "[Meta]\nVersion=1\n[Controls]\nButtonStyle=ps2\nPlayStationControllers=0\n";
     static const char f_on[] = "[Meta]\nVersion=1\n[Controls]\nPlayStationControllers=1\n";
     const SettingDef *d = settings_def(S_PS_CONTROLLERS);
-    const char *controls, *line, *next;
     int p, bad = 0;
-    settings_defaults(&A);
     CHECK(settings_find("Controls", "PlayStationControllers") == S_PS_CONTROLLERS);
     CHECK(S_PS_CONTROLLERS == SETTINGS_COUNT - 1);          /* the last id: no other one moved */
-    CHECK(!settings_get_bool(&A, S_PS_CONTROLLERS));
-    CHECK_STR(d->def, "0");
-    CHECK(d->type == SETTING_BOOL);
-    CHECK(d->tab == SETTINGS_TAB_CONTROLS);
-    CHECK_STR(d->group, "CONTROLLERS");
-    CHECK_STR(d->env, "XBOX_PS_PADS");
-    CHECK(d->flags == SETTING_PC);
+    CHECK((d->flags & SETTING_HIDDEN) && d->tab == SETTINGS_TAB_NONE && !d->env);
     for (p = 0; p < SETTINGS_PRESET_COUNT; p++) CHECK(d->preset[p] == NULL);
-    for (p = 0; p < SETTINGS_PRESET_COUNT; p++) {
-        settings_set(&A, S_PS_CONTROLLERS, "1");
-        settings_apply_preset(&A, p);
-        CHECK(settings_get_bool(&A, S_PS_CONTROLLERS));
-    }
-    /* written in [Controls], after ButtonStyle, before the next section */
-    settings_format(&A, text, sizeof text);
-    controls = strstr(text, "\n[Controls]\n");
-    line = strstr(text, "\nPlayStationControllers=1\n");
-    next = controls ? strstr(controls + 1, "\n[") : NULL;
-    CHECK(controls && line && line > controls && (!next || line < next));
-    CHECK(line && strstr(text, "\nButtonStyle=") && strstr(text, "\nButtonStyle=") < line);
-    CHECK(settings_parse(&B, text, strlen(text), &bad) == SETTINGS_LOAD_OK && bad == 0);
-    CHECK(settings_get_bool(&B, S_PS_CONTROLLERS));
+    CHECK(settings_parse(&B, f_off, sizeof f_off - 1, &bad) == SETTINGS_LOAD_OK && bad == 0);
+    CHECK(settings_choice_index(&B, S_BUTTON_STYLE) == 3);
+    settings_format(&B, text, sizeof text);
+    CHECK(strstr(text, "\nButtonStyle=ps2\n") && !strstr(text, "PlayStationControllers"));
     CHECK(settings_parse(&B, f_on, sizeof f_on - 1, &bad) == SETTINGS_LOAD_OK && bad == 0);
-    CHECK(settings_get_bool(&B, S_PS_CONTROLLERS));
+    settings_defaults(&A);
+    settings_defaults(&B);
+}
+
+/* Skip launcher is off once for everyone: a file without [Meta] LauncherRev=1 (every version before 0.1.9) is read with
+ * it off, nothing else changed and nothing counted as not read; turned on again and written, it stays on. */
+static void test_skip_launcher(void)
+{
+    static const char *const metas[] = { "", "Presets=2\n", "Presets=3\n", "Presets=4\n", "LauncherRev=0\n" };
+    static char on[1024], off[1024], text[65536], again[65536];
+    int bad, i, k;
+    for (i = 0; i < (int)(sizeof metas / sizeof metas[0]); i++) {
+        static const char body[] = "[Launcher]\nCheckForUpdates=never\nUpdateChannel=unstable\nSkipLauncher=%d\n[Display]\nFrameRateLimit=144\n"
+                                   "[Game]\nSaveProfile=mine\nDiscImage=D:\\a b.iso\n[Advanced]\nShowFrameRate=1\n";
+        size_t n;
+        n = (size_t)sprintf(on, "[Meta]\nVersion=1\n%s", metas[i]);  sprintf(on + n, body, 1);
+        n = (size_t)sprintf(off, "[Meta]\nVersion=1\n%s", metas[i]); sprintf(off + n, body, 0);
+        CHECK(settings_parse(&A, on, strlen(on), &bad) == SETTINGS_LOAD_OK && bad == 0);
+        CHECK(settings_get_bool(&A, S_SKIP_LAUNCHER) == 0);
+        CHECK(settings_parse(&B, off, strlen(off), &bad) == SETTINGS_LOAD_OK && bad == 0);
+        for (k = 0; k < SETTINGS_COUNT; k++) CHECK_STR(settings_get(&A, k), settings_get(&B, k));   /* the rest as it was */
+        CHECK_STR(settings_get(&A, S_DISC_IMAGE), "D:\\a b.iso");
+        CHECK_STR(settings_get(&A, S_CHECK_UPDATES), "never");
+        settings_format(&A, text, sizeof text);
+        CHECK(has_line(text, "LauncherRev=1") && has_line(text, "SkipLauncher=0"));
+        /* the player turns it on again: kept, start after start */
+        settings_set(&A, S_SKIP_LAUNCHER, "1");
+        settings_format(&A, text, sizeof text);
+        for (k = 0; k < 3; k++) {
+            CHECK(settings_parse(&B, text, strlen(text), &bad) == SETTINGS_LOAD_OK && bad == 0);
+            CHECK(settings_get_bool(&B, S_SKIP_LAUNCHER) == 1);
+            settings_format(&B, again, sizeof again);
+            CHECK_STR(again, text);
+        }
+    }
     settings_defaults(&A);
     settings_defaults(&B);
 }
@@ -1269,6 +1286,7 @@ int main(int argc, char **argv)
     test_install_root(root);
     test_first_start(root);
     test_ps_controllers();
+    test_skip_launcher();
     printf("%s: %d checks, %d failed\n", s_fail ? "FAIL" : "PASS", s_checks, s_fail);
     return s_fail ? 1 : 0;
 }

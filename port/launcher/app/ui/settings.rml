@@ -85,7 +85,7 @@
 
     <div class="foot sfoot">
         <div class="fin" id="fin">
-            <div class="links"><span class="l rn" data-event-click="open('releases')">Release notes</span><span class="sep"></span><span class="l gh" data-event-click="open('github')">GitHub</span></div>
+            <div class="links"><span class="l rn" data-event-click="open('releases')">Release notes</span><span class="sep"></span><span class="l gh" data-event-click="open('github')">GitHub</span><span class="sep"></span><span class="l dc" data-event-click="open('discord')">Discord</span></div>
             <div class="btn reset" id="reset" data-event-click="reset_tab"><span>Reset tab</span></div>
             <div class="btn pri save" id="save" data-event-click="save"><span>Save</span></div>
             <div class="note">{{saved_note}}</div>

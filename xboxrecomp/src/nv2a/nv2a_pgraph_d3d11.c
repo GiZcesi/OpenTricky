@@ -908,9 +908,6 @@ static struct {
 void pgraph_d3d11_set_pass_phase_callback(pgraph_pass_phase_fn fn) { g_ph.cb = fn; }
 int  pgraph_d3d11_pass_phase(void) { return g_ph.phase; }
 
-static pgraph_image_end_fn g_image_end_cb;     /* fork: hook of an optional module (nv2a_pgraph_d3d11.h) */
-void pgraph_d3d11_set_image_end_callback(pgraph_image_end_fn fn) { g_image_end_cb = fn; }
-
 static void phase_set(int ph, uint32_t tag)
 {
     {   /* XBOX_CULLSTAT group (cheap; read only in sampled frames) */
@@ -7720,7 +7717,6 @@ int pgraph_d3d11_method(int subchannel, uint32_t method, uint32_t param)
                 pass_phase_image_done();
                 box_image_done();
                 hud_image_done();
-                if (g_image_end_cb) g_image_end_cb();
                 /* A video frame flipped after draws as well (the first frame
                  * of eabig, at every start) is a video frame all the same: the
                  * GPU check applies to it too (else the pump presents it). */
@@ -7798,7 +7794,6 @@ int pgraph_d3d11_method(int subchannel, uint32_t method, uint32_t param)
             pass_phase_image_done();
             box_image_done();
             hud_image_done();
-            if (g_image_end_cb) g_image_end_cb();
             d3d8_NoteRenderedFrame();     /* the title's draws, not a video frame */
             d3d8_PresentFrame();
         }

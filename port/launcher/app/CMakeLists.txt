@@ -86,10 +86,13 @@ target_include_directories(ot_sign PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${OT_THIRD
 set(RMLUI_BACKENDS ${OT_THIRD_PARTY}/rmlui/Backends)
 add_executable(OpenTricky WIN32
     main.cpp
+    ot_pads.cpp
+    ${OT_SRC}/pad_route.c
     ot_render.cpp
     ot_util.cpp
     ot_update.cpp
     ot_install.cpp
+    ot_playtime.cpp
     ${OT_SRC}/settings.c
     OpenTricky.rc
     ${RMLUI_BACKENDS}/RmlUi_Platform_SDL.cpp
@@ -138,6 +141,25 @@ if(OT_BUILD_TESTS)
             target_link_options(ot_${t}_test PRIVATE -static -static-libgcc -static-libstdc++)
         endif()
     endforeach()
+    # the time played (ot_playtime.h), on real processes: ot_playtime_test <work folder>
+    add_executable(ot_playtime_test ../tests/playtime_test.cpp ot_playtime.cpp ot_util.cpp)
+    target_include_directories(ot_playtime_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(ot_playtime_test PRIVATE SDL3::SDL3-static shell32 ole32 uuid)
+    if(MINGW)
+        target_link_options(ot_playtime_test PRIVATE -static -static-libgcc -static-libstdc++)
+    endif()
+endif()
+
+# Host test of the controllers lent to the game while it runs (port/launcher/
+# tests/pads_test.cpp, SDL's virtual ones): -DOT_BUILD_TESTS=ON, ot_pads_test.
+if(OT_BUILD_TESTS)
+    add_executable(ot_pads_test ../tests/pads_test.cpp ot_pads.cpp ${OT_SRC}/pad_route.c)
+    target_include_directories(ot_pads_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${OT_SRC})
+    target_compile_definitions(ot_pads_test PRIVATE $<$<COMPILE_LANGUAGE:CXX>:pad_route_tool=pads_test_tool>)
+    target_link_libraries(ot_pads_test PRIVATE SDL3::SDL3-static)
+    if(MINGW)
+        target_link_options(ot_pads_test PRIVATE -static -static-libgcc -static-libstdc++)
+    endif()
 endif()
 
 # The installed version's "What's new" block (whatsnew.txt), built into the

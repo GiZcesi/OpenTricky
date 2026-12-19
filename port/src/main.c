@@ -117,6 +117,7 @@ void fork_riderlist_note(uint32_t kind, uint32_t race, uint32_t tick, uint32_t r
 #include "strmwalk.h"
 #include "chantfix.h"
 #include "riderlod.h"
+#include "rider_solid.h"
 #include "weather.h"
 #include "hud_anchor.h"
 #include "nv2a/nv2a_hdtex.h"
@@ -140,7 +141,7 @@ void d3d8_SetAnisotropy(int n);
 void d3d8_SetShowFps(int on);
 int  d3d8_bloom_wanted(void);
 int  d3d8_temporal_wanted(void);       /* fork: d3d8_temporal.h */
-static void ps_pads_exit(void) { padsdl_quit(200); }     /* run by d3d8_HostExit (pad_sdl.h) */
+static void sdl_pads_exit(void) { padsdl_quit(200); }     /* run by d3d8_HostExit (pad_sdl.h) */
 
 /* Where this run's log goes (empty: no log), and whether a crash should be
  * explained in a message box -- only for the player, never in a test run,
@@ -1095,10 +1096,9 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
             launcher_fork_apply(&launch_cfg, NULL);     /* report only */
         }
     }
-    /* PlayStation controllers (experimental, XBOX_PS_PADS=1 just above;
-     * pad_sdl.h): their motors stopped when the window closes the game.
-     * Off: nothing. */
-    if (padsdl_on()) d3d8_SetHostExitHook(ps_pads_exit);
+    /* The controllers read through SDL (pad_sdl.h): their motors stopped and
+     * the controllers given back when the window closes the game. */
+    if (padsdl_on()) d3d8_SetHostExitHook(sdl_pads_exit);
     d3d8_SetGpuFailHook(gpu_failed);
 
     /* Pass tags (XBOX_PASS_TAGS). Off by default, and then

@@ -91,11 +91,10 @@ static int pad_connected(unsigned port)
     if (g_pad_present[port] || now - g_pad_checked[port] >= 1000) {
         hle_state_t s;
         g_pad_checked[port] = now;
-        /* the Xbox controller of the port's XInput index; with the experimental
-         * PlayStation controllers on, the controller (Xbox or PlayStation)
-         * that plays on the port (controls.c) */
-        g_pad_present[port] = controls_ps_on() ? controls_port_present(port)
-                                               : (xbox_InputGetState(port, &s) == 0);
+        /* the controller that plays on the port (controls.c); XBOX_SDL_PADS=0:
+         * the Xbox controller of the port's XInput index */
+        g_pad_present[port] = controls_sdl_on() ? controls_port_present(port)
+                                                : (xbox_InputGetState(port, &s) == 0);
     }
     return g_pad_present[port];
 }
@@ -399,11 +398,9 @@ void sub_00180BFA(void)   /* XInputSetState -- rumble, completed at once */
         hle_vib_t v;
         v.wLeftMotorSpeed  = MEM16(fb + 0x42);
         v.wRightMotorSpeed = MEM16(fb + 0x44);
-        /* The port's XInput index, as before; with the experimental
-         * PlayStation controllers on, the controller that plays on the port
-         * (not in a test run that ignores the physical pads, nor with the
-         * test controller: then as before) */
-        if (controls_ps_on() && host_input_enabled() && !controls_fake_enabled())
+        /* The controller that plays on the port; the port's XInput index in a
+         * test run that ignores the physical pads, or with the test controller */
+        if (controls_sdl_on() && host_input_enabled() && !controls_fake_enabled())
             controls_port_rumble((DWORD)port, v.wLeftMotorSpeed, v.wRightMotorSpeed);
         else
             xbox_InputSetState((DWORD)port, &v);

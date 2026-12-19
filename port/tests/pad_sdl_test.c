@@ -1,16 +1,20 @@
 /*
- * pad_sdl_test.c -- host test of the PlayStation controllers (port/src/pad_sdl.c)
- * and of how controls.c reads them, with no controller at hand: the pads are
- * SDL's virtual joysticks (Sony's ids for the PlayStation ones), XInput is a
- * stand-in whose indexes the test plugs and unplugs. No game, no window.
+ * pad_sdl_test.c -- host test of the controllers read through SDL (port/src/
+ * pad_sdl.c), of what goes through XInput instead (pad_route.c) and of how
+ * controls.c reads them all, with no controller at hand: the pads are SDL's
+ * virtual joysticks with the USB ids of real ones, XInput is a stand-in whose
+ * indexes the test plugs and unplugs, and so is the tool that shows a
+ * controller as a virtual Xbox one. No game, no window.
  *
  *   cmake -DSSX_BUILD_TESTS=ON ... ; cmake --build ... --target pad_sdl_test
- *   pad_sdl_test.exe off       XBOX_PS_PADS unset: XInput only, SDL never started
- *   pad_sdl_test.exe on        with XBOX_PS_PADS=1 in the environment
+ *   pad_sdl_test.exe on
+ *   pad_sdl_test.exe off       with XBOX_SDL_PADS=0: XInput only, SDL never started
+ *   pad_sdl_test.exe tool      a tool is at work before the game's first read
+ *   pad_sdl_test.exe real      what Windows says here: the real pad_route_tool, timed
  *
- * Built with -DXInputGetState=pad_test_XInputGetState and -DXInputSetState=
- * pad_test_XInputSetState, so controls.c asks the stand-in below instead of
- * the real XInput.
+ * Built with -DXInputGetState=pad_test_XInputGetState, -DXInputSetState=
+ * pad_test_XInputSetState and -Dpad_route_tool=pad_test_route_tool, so
+ * controls.c and pad_sdl.c ask the stand-ins below.
  */
 #include <windows.h>
 #include <xinput.h>
@@ -22,6 +26,7 @@
 #include <SDL3/SDL.h>
 
 #include "controls.h"
+#include "pad_route.h"
 #include "pad_sdl.h"
 
 static int s_fail, s_checks;
@@ -30,6 +35,11 @@ static int s_fail, s_checks;
 
 /* controls.c's keyboard reading asks for the game window: none here. */
 HWND d3d8_GetHostWindow(void) { return NULL; }
+
+/* ── the stand-in tool (pad_route.h) ── */
+static const char *volatile s_tool;
+static volatile LONG s_tool_asked;
+const char *pad_test_route_tool(void) { InterlockedIncrement(&s_tool_asked); return s_tool; }
 
 /* ── the stand-in XInput ── */
 static volatile LONG s_xi_on[4];                /* plugged in */
@@ -242,8 +252,8 @@ static void test_off(void)
     XINPUT_GAMEPAD g;
     DWORD ids[PADSDL_SLOTS];
 
-    printf("-- off (XBOX_PS_PADS unset)\n");
-    CHECK(!padsdl_on() && !controls_ps_on());
+    printf("-- off (XBOX_SDL_PADS=0)\n");
+    CHECK(!padsdl_on() && !controls_sdl_on());
     CHECK(padsdl_count() == 0);
     padsdl_list(ids);
     CHECK(!ids[0] && !ids[1] && !ids[2] && !ids[3]);
@@ -270,7 +280,7 @@ static void test_off(void)
             sets0 = xi_sets();
             CHECK(!controls_port_present((DWORD)port));
             controls_port_rumble((DWORD)port, 30000, 30000);
-            CHECK(xi_calls() == calls0 && xi_sets() == sets0);   /* the PlayStation functions ask nothing */
+            CHECK(xi_calls() == calls0 && xi_sets() == sets0);   /* these functions ask nothing */
             n++;
         }
     }
@@ -352,34 +362,37 @@ static void check_rumble(DWORD port, VPad *pad, int xi, VPad *others[], int noth
 /* ── on: virtual pads ── */
 static void test_on(void)
 {
-    VPad ds, ds4, xb, gen;
+    VPad ds, ds4;
     ControlsPad cp;
     DWORD t0;
     size_t i;
     int port, ok;
 
-    printf("-- on (XBOX_PS_PADS=1)\n");
+    printf("-- on\n");
     for (port = 0; port < 4; port++) xi_set(port, 0, 0);
-    CHECK(padsdl_on() && controls_ps_on());
+    CHECK(padsdl_on() && controls_sdl_on());
     CHECK(!controls_read_pad(0, &cp));                 /* starts the pad thread; no pad yet */
     t0 = GetTickCount();
     while (!SDL_WasInit(SDL_INIT_GAMEPAD) && GetTickCount() - t0 < 10000) Sleep(5);
     CHECK(SDL_WasInit(SDL_INIT_GAMEPAD) != 0);
     Sleep(50);                                          /* the pad thread's own settings after SDL_Init */
     printf("   SDL up in %lu ms, threads %d\n", (unsigned long)(GetTickCount() - t0), thread_count());
-    {   /* SDL's back ends: the PlayStation HIDAPI drivers only */
+    {   /* SDL's back ends: its own defaults, as in the launcher, less all that reaches an Xbox controller */
         static const struct { const char *hint, *want; } k[] = {
-            { SDL_HINT_JOYSTICK_HIDAPI, "0" }, { SDL_HINT_JOYSTICK_HIDAPI_PS4, "1" },
-            { SDL_HINT_JOYSTICK_HIDAPI_PS5, "1" }, { SDL_HINT_XINPUT_ENABLED, "0" },
-            { SDL_HINT_JOYSTICK_DIRECTINPUT, "0" }, { SDL_HINT_JOYSTICK_RAWINPUT, "0" },
-            { SDL_HINT_JOYSTICK_WGI, "0" }, { SDL_HINT_JOYSTICK_GAMEINPUT, "0" },
+            { SDL_HINT_JOYSTICK_HIDAPI, NULL }, { SDL_HINT_JOYSTICK_HIDAPI_STEAM, NULL },
+            { SDL_HINT_JOYSTICK_HIDAPI_PS4, NULL }, { SDL_HINT_JOYSTICK_HIDAPI_PS5, NULL },
+            { SDL_HINT_JOYSTICK_HIDAPI_SWITCH, NULL }, { SDL_HINT_JOYSTICK_DIRECTINPUT, NULL },
+            { SDL_HINT_JOYSTICK_HIDAPI_XBOX, "0" }, { SDL_HINT_JOYSTICK_HIDAPI_XBOX_360, "0" },
+            { SDL_HINT_JOYSTICK_HIDAPI_XBOX_ONE, "0" }, { SDL_HINT_JOYSTICK_HIDAPI_GIP, "0" },
+            { SDL_HINT_JOYSTICK_HIDAPI_FLYDIGI, "0" }, { SDL_HINT_XINPUT_ENABLED, "0" },
+            { SDL_HINT_JOYSTICK_RAWINPUT, "0" }, { SDL_HINT_JOYSTICK_WGI, "0" }, { SDL_HINT_JOYSTICK_GAMEINPUT, "0" },
             { SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1" }, { SDL_HINT_NO_SIGNAL_HANDLERS, "1" },
         };
         HMODULE hid = GetModuleHandleA("hid.dll");
         char path[MAX_PATH] = "";
         for (i = 0; i < sizeof k / sizeof k[0]; i++) {
             const char *v = SDL_GetHint(k[i].hint);
-            CHECK(v && !strcmp(v, k[i].want));
+            CHECK(k[i].want ? v && !strcmp(v, k[i].want) : !v);
         }
         /* no event is kept: nothing reads SDL's queue */
         CHECK(!SDL_EventEnabled(SDL_EVENT_JOYSTICK_UPDATE_COMPLETE));
@@ -393,13 +406,123 @@ static void test_on(void)
         CHECK(hid && strstr(path, "\\system32\\hid.dll"));
     }
 
-    /* an Xbox 360 and an unknown pad seen by SDL: never opened */
-    CHECK(vpad_attach(&xb, 0x045E, 0x028E, "Xbox 360 Controller (test)"));
-    CHECK(vpad_attach(&gen, 0x1234, 0x5678, "Generic Gamepad (test)"));
-    CHECK(SDL_GetGamepadTypeForID(xb.id) == SDL_GAMEPAD_TYPE_XBOX360);
-    Sleep(1300);                                        /* past a scan */
-    CHECK(padsdl_count() == 0);
-    CHECK(!controls_read_pad(0, &cp));
+    /* the Xbox controllers SDL sees: never opened, XInput has them */
+    {
+        static const struct { Uint16 vendor, product; const char *name; } k[] = {
+            { 0x045E, 0x028E, "Xbox 360 Controller (test)" }, { 0x045E, 0x0B12, "Xbox Series X Controller (test)" },
+            { 0x046D, 0xC21D, "Logitech F310, XInput mode (test)" }, { 0x28DE, 0x11FF, "Steam Virtual Gamepad (test)" },
+        };
+        VPad v[4];
+        LONG asked;
+        for (i = 0; i < 4; i++) CHECK(vpad_attach(&v[i], k[i].vendor, k[i].product, k[i].name));
+        asked = s_tool_asked;
+        Sleep(1300);                                    /* past a scan */
+        CHECK(padsdl_count() == 0);
+        CHECK(!controls_read_pad(0, &cp));
+        CHECK(s_tool_asked == asked);                   /* with Xbox controllers alone, Windows is asked nothing more */
+        for (i = 0; i < 4; i++) vpad_detach(&v[i]);
+    }
+
+    /* every other one the launcher can be driven with: read, the same inputs at the same places */
+    {
+        static const struct { Uint16 vendor, product; const char *name; } k[] = {
+            { 0x28DE, 0x1102, "Steam Controller, 2015, cable (test)" },
+            { 0x28DE, 0x1142, "Steam Controller, 2015, dongle (test)" },
+            { 0x28DE, 0x1302, "Steam Controller, 2026, cable (test)" },
+            { 0x28DE, 0x1304, "Steam Controller, 2026, dongle (test)" },
+            { 0x28DE, 0x1205, "Steam Deck (test)" },
+            { 0x054C, 0x0268, "DualShock 3 (test)" }, { 0x054C, 0x05C4, "DualShock 4 (test)" },
+            { 0x054C, 0x0DF2, "DualSense Edge (test)" },
+            { 0x057E, 0x2009, "Switch Pro Controller (test)" }, { 0x046D, 0xC216, "Logitech F310, DirectInput mode (test)" },
+            { 0x2DC8, 0x6001, "8BitDo SN30 Pro (test)" }, { 0x1234, 0x5678, "Generic gamepad (test)" },
+        };
+        size_t j;
+        for (j = 0; j < sizeof k / sizeof k[0]; j++) {
+            VPad v;
+            int good = 0;
+            CHECK(vpad_attach(&v, k[j].vendor, k[j].product, k[j].name));
+            t0 = GetTickCount();
+            ok = wait_count(1, 2500);
+            CHECK(ok);
+            CHECK(wait_read(0, is_idle, &cp, 500));
+            for (i = 0; i < sizeof k_cases / sizeof k_cases[0]; i++) {
+                s_case = &k_cases[i];
+                vpad_set(&v, s_case, 1);
+                ok = wait_read(0, matches_case, &cp, 500);
+                CHECK(ok);
+                vpad_set(&v, s_case, 0);
+                CHECK(wait_read(0, is_idle, &cp, 500));
+                good += ok;
+            }
+            CHECK(!controls_read_pad(1, &cp));          /* one player only */
+            check_rumble(0, &v, -1, NULL, 0, 0x5000, 0x2000);
+            check_rumble(0, &v, -1, NULL, 0, 0, 0);
+            vpad_detach(&v);
+            CHECK(wait_count(0, 2500));
+            CHECK(!controls_read_pad(0, &cp));
+            printf("   %04X:%04X %-42s %d of %d inputs\n", k[j].vendor, k[j].product, k[j].name, good,
+                   (int)(sizeof k_cases / sizeof k_cases[0]));
+        }
+    }
+
+    /* a tool turns the controller being played into a virtual Xbox one, then stops */
+    {
+        VPad v;
+        CHECK(vpad_attach(&v, 0x28DE, 0x1302, "Steam Controller (test)"));
+        SDL_SetJoystickVirtualButton(v.js, SDL_GAMEPAD_BUTTON_SOUTH, true);
+        { int w[4] = { WHO_DS, WHO_NONE, WHO_NONE, WHO_NONE }; CHECK(wait_ports(w, 2500)); }
+        /* the virtual one is seen first, while the real one still plays on port 0: player 2 for a moment */
+        xi_set(0, 1, k_xi_sig[0]);
+        { int w[4] = { WHO_DS, WHO_XI0, WHO_NONE, WHO_NONE }; CHECK(wait_ports(w, 2500)); }
+        s_tool = "a virtual Xbox controller";
+        { int w[4] = { WHO_XI0, WHO_NONE, WHO_NONE, WHO_NONE }; CHECK(wait_ports(w, 3500)); }
+        CHECK(padsdl_count() == 0);
+        Sleep(1200);
+        { int w[4] = { WHO_XI0, WHO_NONE, WHO_NONE, WHO_NONE }; CHECK(wait_ports(w, 100)); }
+        printf("   a tool at work: one player, through XInput\n");
+        s_tool = NULL;
+        xi_set(0, 0, 0);
+        { int w[4] = { WHO_DS, WHO_NONE, WHO_NONE, WHO_NONE }; CHECK(wait_ports(w, 3500)); }
+        printf("   the tool gone: read directly again, player 1\n");
+        vpad_detach(&v);
+        CHECK(wait_count(0, 2500));
+    }
+
+    /* the time from a press to the game's read: the pad thread's period */
+    {
+        VPad v;
+        LARGE_INTEGER f, t1, t2;
+        double sum = 0, worst = 0;
+        int n;
+        QueryPerformanceFrequency(&f);
+        CHECK(vpad_attach(&v, 0x28DE, 0x1302, "Steam Controller (test)"));
+        CHECK(wait_count(1, 2500));
+        CHECK(wait_read(0, is_idle, &cp, 500));
+        for (n = 0; n < 400; n++) {
+            double ms;
+            SDL_SetJoystickVirtualButton(v.js, SDL_GAMEPAD_BUTTON_SOUTH, (n & 1) == 0);
+            QueryPerformanceCounter(&t1);
+            do { controls_read_pad(0, &cp); QueryPerformanceCounter(&t2); ms = 1000.0 * (double)(t2.QuadPart - t1.QuadPart) / (double)f.QuadPart;
+            } while ((cp.analog[0] == 255) != ((n & 1) == 0) && ms < 200);
+            sum += ms;
+            if (ms > worst) worst = ms;
+            Sleep(3 + n % 5);
+        }
+        printf("   press to read, 400 changes: mean %.2f ms, worst %.2f ms\n", sum / n, worst);
+        CHECK(sum / n < 5.0);
+        vpad_detach(&v);
+        CHECK(wait_count(0, 2500));
+    }
+
+    /* player 1's Xbox controller lost for one read: back at the next one, as it always was */
+    xi_set(0, 1, k_xi_sig[0]);
+    CHECK(who(0) == WHO_XI0);
+    xi_set(0, 0, 0);
+    CHECK(who(0) == WHO_NONE);
+    xi_set(0, 1, k_xi_sig[0]);
+    CHECK(who(0) == WHO_XI0);
+    xi_set(0, 0, 0);
+    CHECK(who(0) == WHO_NONE);
 
     /* a DualSense, alone: player 1, its lights say so */
     CHECK(vpad_attach(&ds, 0x054C, 0x0CE6, "DualSense Wireless Controller (test)"));
@@ -529,7 +652,7 @@ static void test_on(void)
         CHECK(GetTickCount() - t0 < 500);
         CHECK(ds4.rumbles > r0 && ds4.low == 0 && ds4.high == 0);
         CHECK(padsdl_count() == 0);
-        CHECK(who(1) == WHO_NONE && who(3) == WHO_NONE);         /* no PlayStation pad read any more */
+        CHECK(who(1) == WHO_NONE && who(3) == WHO_NONE);         /* no pad read through SDL any more */
         CHECK(who(0) == WHO_XI0 && who(2) == WHO_XI2);           /* the Xbox controllers: read as before */
         r0 = ds4.rumbles;
         controls_port_rumble(1, 0x8000, 0x8000);
@@ -538,9 +661,7 @@ static void test_on(void)
     }
     vpad_detach(&ds4);
     vpad_detach(&ds);
-    vpad_detach(&xb);
-    vpad_detach(&gen);
-    {   /* nobody empties SDL's queue once the pad thread has quit (the game is ending): what the four
+    {   /* nobody empties SDL's queue once the pad thread has quit (the game is ending): what the
          * unplugs above left there, for the record */
         SDL_Event ev[16];
         int n = SDL_PeepEvents(ev, 16, SDL_PEEKEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST), k;
@@ -551,16 +672,76 @@ static void test_on(void)
     printf("   threads at the end: %d\n", thread_count());
 }
 
+/* ── tool: at work before the game's first read ── */
+static void test_tool(void)
+{
+    ControlsPad cp;
+    LONG asked;
+    DWORD t0;
+    printf("-- tool\n");
+    s_tool = "a virtual Xbox controller";
+    xi_set(0, 1, k_xi_sig[0]);
+    CHECK(who(0) == WHO_XI0 && who(1) == WHO_NONE);
+    Sleep(1500);
+    CHECK(SDL_WasInit(0) == 0);                         /* SDL never asks the real controllers anything */
+    CHECK(s_tool_asked >= 1 && padsdl_count() == 0);
+    asked = s_tool_asked;
+    Sleep(2200);
+    CHECK(s_tool_asked - asked >= 1 && s_tool_asked - asked <= 3);
+    s_tool = NULL;
+    t0 = GetTickCount();
+    while (!SDL_WasInit(SDL_INIT_GAMEPAD) && GetTickCount() - t0 < 5000) Sleep(5);
+    CHECK(SDL_WasInit(SDL_INIT_GAMEPAD) != 0);
+    printf("   the tool gone: SDL up %lu ms later\n", (unsigned long)(GetTickCount() - t0));
+    CHECK(controls_read_pad(0, &cp));
+    t0 = GetTickCount();
+    padsdl_quit(500);
+    CHECK(GetTickCount() - t0 < 20);                    /* no pad open: the game's end waits for nothing */
+}
+
+/* ── the rules, and what Windows says here ── */
+static void test_route(void)
+{
+    /* SDL's own name of an XInput index; the HID side of an Xbox controller, by cable and by radio */
+    CHECK(pad_route_xinput("XInput#0", 0x28DE, 0x1102, 0));
+    CHECK(pad_route_xinput("\\\\?\\HID#VID_045E&PID_02FF&IG_00#8&1f&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}", 0x045E, 0x02FF, 0));
+    CHECK(pad_route_xinput("\\\\?\\hid#vid_2dc8&pid_3106&ig_00#8&1f&0&0000#{4d1e55b2}", 0x2DC8, 0x3106, 0));
+    CHECK(pad_route_xinput(NULL, 0x045E, 0x028E, 1) && pad_route_xinput(NULL, 0x28DE, 0x11FF, 0));
+    CHECK(!pad_route_xinput("\\\\?\\HID#VID_28DE&PID_1102&MI_02#8&1f&0&0000#{4d1e55b2}", 0x28DE, 0x1102, 0));
+    CHECK(!pad_route_xinput("\\\\?\\HID#VID_057E&PID_2009#8&1f&0&0000#{4d1e55b2}", 0x057E, 0x2009, 0));
+    CHECK(!pad_route_xinput(NULL, 0x054C, 0x0CE6, 0) && !pad_route_xinput("", 0x1234, 0x5678, 0));
+    CHECK(pad_route_software_bus(L"ROOT\\SYSTEM\\0002") && pad_route_software_bus(L"root\\vhf\\0000"));
+    CHECK(!pad_route_software_bus(L"USB\\ROOT_HUB30\\5&2c&0&0") && !pad_route_software_bus(L"USB\\VID_045E&PID_02FE\\2"));
+    CHECK(!pad_route_software_bus(L"ROOT") && !pad_route_software_bus(L"") && !pad_route_software_bus(NULL));
+}
+
 int main(int argc, char **argv)
 {
-    int on = argc > 1 && !strcmp(argv[1], "on");
-    const char *e = getenv("XBOX_PS_PADS");
-    if (on != (e && e[0] == '1')) {
-        printf("run it as \"pad_sdl_test off\" with XBOX_PS_PADS unset, or \"pad_sdl_test on\" with XBOX_PS_PADS=1\n");
+    const char *mode = argc > 1 ? argv[1] : "", *e = getenv("XBOX_SDL_PADS");
+    int off = !strcmp(mode, "off");
+    if ((strcmp(mode, "on") && strcmp(mode, "tool") && strcmp(mode, "real") && !off) || off != (e && e[0] == '0')) {
+        printf("run it as \"pad_sdl_test on\", \"tool\" or \"real\", or \"pad_sdl_test off\" with XBOX_SDL_PADS=0\n");
         return 2;
     }
     setvbuf(stdout, NULL, _IONBF, 0);
-    if (on) test_on();
+    if (!strcmp(mode, "real")) {
+#undef pad_route_tool
+        extern const char *pad_route_tool(void);
+        LARGE_INTEGER f, t1, t2;
+        const char *w = NULL;
+        int i;
+        QueryPerformanceFrequency(&f);
+        for (i = 0; i < 3; i++) {
+            QueryPerformanceCounter(&t1);
+            w = pad_route_tool();
+            QueryPerformanceCounter(&t2);
+            printf("   tool: %s (%.3f ms)\n", w ? w : "none", 1000.0 * (double)(t2.QuadPart - t1.QuadPart) / (double)f.QuadPart);
+        }
+        test_route();
+    } else if (!strcmp(mode, "on")) {
+        test_route();
+        test_on();
+    } else if (!strcmp(mode, "tool")) test_tool();
     else test_off();
     printf("%s: %d checks, %d failed\n", s_fail ? "FAIL" : "PASS", s_checks, s_fail);
     fflush(stdout);

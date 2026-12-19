@@ -169,13 +169,6 @@ typedef void (*pgraph_pass_phase_fn)(int old_phase, int new_phase, uint32_t tag)
 void pgraph_d3d11_set_pass_phase_callback(pgraph_pass_phase_fn fn);
 int  pgraph_d3d11_pass_phase(void);
 
-/* Image end (fork, hook of an optional module): called on the pump thread at each
- * presented image, after the title's last draw of that image and before the
- * present, so what it draws on the default render target lies over the HUD
- * and the menus. NULL (the default) = nothing called. */
-typedef void (*pgraph_image_end_fn)(void);
-void pgraph_d3d11_set_image_end_callback(pgraph_image_end_fn fn);
-
 /* Race HUD in its own proportions (the title side is
  * port/src/hud_anchor.c, which groups the HUD into elements and picks an
  * anchor for each). With the pass markers on, the title writes two HUD tags

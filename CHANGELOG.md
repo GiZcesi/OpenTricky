@@ -2,6 +2,47 @@
 
 All notable changes to OpenTricky. Versions follow [Semantic Versioning](https://semver.org/); `-unstable` marked the test releases before 0.1.4, the first stable one.
 
+## [0.1.9] — 2026-12-19
+
+The other riders' Uber tricks are the right ones, a Showoff's snowflakes no longer vanish without anyone having them, legs no longer vanish behind the start gate's glass and any controller the launcher reads works in the game. New: the host has a *START* button, you can watch the runs of the leaderboards and the Workshop has normal maps and gloss for your designs. **This version is needed to play online**: 0.1.8 can no longer join. The offline game's races play out exactly as in 0.1.8; the start gate's glass and the controllers are fixed there too.
+
+### Fixed
+- **Online, other riders' Uber tricks**: an Uber done by another player was drawn as a rider getting up from a fall, then as a plain jump. The game only loads these animations for riders with a controller on your own computer, and plays the first one it has when one is missing. They are now loaded for every rider of the race. The scores were right.
+- **Online, the snowflakes of a Showoff**: each game decided alone who had taken a snowflake, so one could vanish for you without anyone having it, or stay once taken. A rider's own game now decides for its rider.
+- **Online, names over the riders** were missing as soon as *Render scale* was not 100%, and the waiting line of the loading screen was squashed on ultrawide screens.
+- **Legs behind the start gate's glass**: at the start of a race, the part of a rider behind the gate's glass was not drawn ([#28](https://github.com/GiZcesi/OpenTricky/issues/28)). The glass was drawn before the riders, together with its opaque frame, and hid them. Everywhere in the game, offline too.
+- **Controllers that worked in the launcher but not in the game** (a Steam Controller, for instance): the game now reads every controller the launcher reads, without another tool. Xbox controllers are read as before.
+- **Online solo runs, Restart after the finish**: choosing *Restart* once the run was over, or opening the pause menu under the black screen of the end, left the game waiting for good. The run is now kept and sent, and the game closes.
+- **Online, resets in a Showoff**: a reset just after a checkpoint gate put the rider back before it, and the gate gave its time again. A gate now pays once, and the resets of a Showoff are those of the original game.
+- **Online solo runs** follow the original game again: a Time Challenge starts with a full boost meter, and a reset puts the rider where the original game does.
+- **Resets in an online Race**: falling again at the same place could put you back by up to 150 m. A reset now puts you back where you last rode; only if you could not ride on from there, once, about 60 m further back at most.
+- **Online, World Circuit**: a rider who had qualified, but did not press *READY* between two heats, was left out of the next one. Everyone who qualified and is connected now races it; *READY* only starts it sooner. A player who joined during a heat could also take the place of one who had just left.
+- **Online, a race nobody finishes** could run for half an hour. It now ends 10 minutes after the start.
+- **Online, the host's role passing to another player** at the slightest cut of the host's connection during an event. The host now keeps it for 20 seconds, as in the room, and the room's creator takes it back once the race is over.
+- **Skip launcher** is turned off once for everyone with this version, and the launcher now always shows after an update. Turn it on again in *Settings > Advanced* if you use it.
+- **The update was not offered on the Online page**: a launcher left there now says that a newer version is out.
+
+### New
+- **START**: on the starting line, the host can start the event as soon as two riders are ready. Riders who are not ready are named first; they stay in the room and watch.
+- **FLAKES**, in the settings of a Showoff room: *Your own* (the default), each rider has the whole track's snowflakes; or *Shared*, one set for everyone, and the first rider there takes it. The starting line says which one the room plays.
+- **Your neighbours in the race**: next to your place, the rider just ahead and the one just behind, with the gap, when they are close.
+- **RECORDS, a track's leaderboard**: choose a run to see its rider, its board and how far ahead or behind it is, with *WATCH* right there. Every line shows its gap to your own run.
+- **WATCH**, on the leaderboards: choose a run in *RECORDS* and your game plays it back, with its replay cameras. A replay shows the rider, the board and the outfit; the colours and designs made in the Workshop are not in it.
+- **Add a friend without leaving the room**: *ADD FRIEND* is on a player's card of the starting line, and on the lines of the results.
+- **WATCH, in a room** where an event is under way, stays in sight and says from when you can watch.
+- **Workshop, normal maps and gloss**: for each part of a design, keep those of the original outfit, take them off, or use your own pictures. The preview shows them, and so do the other players' games.
+- **Time played**, on the home page: how long you have played from this launcher, counted from this version on. It stays on your computer.
+- **SOUND**, in the account menu: the volumes of the online games, apart from those of your offline save.
+- **DISCORD** at the foot of every page of the launcher.
+
+### Changed
+- **The Showoff leaderboards start again with 0.1.9**: until now, a reset could give extra time, so the scores of before and after do not compare. Your runs are kept, off the boards; your medals and rank points stay. The Time Challenge boards do not change.
+- **Online texts in the game** use the game's own lettering, sharp at any resolution, and are smaller.
+- ***PlayStation controllers (experimental)*** is gone from the settings: these controllers always work.
+
+### Known issues
+Those of 0.1.8, below, but for the controllers.
+
 ## [0.1.8] — 2026-12-16
 
 A round of fixes for online play, from the beta's first races. The other riders no longer flip back and forth after a hit, their trick counter stops when they land, and their falls look as they do in their own game. A reset online brings you back near where you left the track. The room comes back by itself after the results, and the host can remove a player. **This version is needed to play online**: the games now send each other more about each rider, so 0.1.7 can no longer join. The offline game doesn't change.

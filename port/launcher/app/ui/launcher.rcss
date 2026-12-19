@@ -228,6 +228,10 @@ body {
 .setb:hover { border-color: var(--c-t2); }
 .setb:hover img, .setb:focus-visible img { image-color: var(--c-white); }
 
+/* The time played, under PLAY: on the column's edge (136 dp: PLAY's slant ends there at its foot), quiet */
+.played { position: absolute; left: 136dp; top: 672dp; height: 16dp; line-height: 16dp; font-size: var(--fs-xs); font-weight: 700; letter-spacing: var(--ls-xs);
+    color: var(--c-t2); white-space: nowrap; }
+
 /* ── What's new ── */
 .news {
     position: absolute; right: 60dp; top: 100dp; width: 516dp; height: 560dp;   /* bottom on PLAY's (578 + 82) */
@@ -297,7 +301,7 @@ body {
 .foot .fin { pointer-events: none; }
 .foot .fin .l, .foot .fin .btn { pointer-events: auto; }
 /* Controller hints: only while a controller is the active input. */
-.hints { position: absolute; left: 500dp; top: var(--m-fl); height: var(--h-fl); line-height: var(--lh-hint); font-size: var(--fs-m); color: var(--c-t2); white-space: nowrap; }
+.hints { position: absolute; left: 584dp; top: var(--m-fl); height: var(--h-fl); line-height: var(--lh-hint); font-size: var(--fs-m); color: var(--c-t2); white-space: nowrap; }
 .hints .kb { display: inline-block; vertical-align: top; width: 18dp; height: var(--h-kb); line-height: var(--lh-kb); border-radius: 3dp; text-align: center; font-size: var(--fs-xs); font-weight: 800; color: var(--c-key-ink); background-color: var(--c-key); margin: 0 7dp 0 16dp; margin-top: var(--m-kb); }
 .hints .kl { width: 26dp; }
 .hints .kst { width: 22dp; position: relative; }
@@ -313,7 +317,7 @@ body {
 .hints img.pj { width: 26dp; height: 26dp; margin: -3dp 3dp -3dp 11dp; }   /* drawn smaller inside their picture */
 .hints img.pn { margin-left: 0dp; }
 .hints .kb.pn { margin-left: 0dp; }
-.sfoot .hints { left: 760dp; }
+.sfoot .hints { left: 844dp; }
 
 /* ── Settings ── */
 .title { position: absolute; left: 136dp; top: 92dp; font-size: var(--fs-d2); line-height: 46dp; }
@@ -439,11 +443,11 @@ scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc { height: 0; 
     position: absolute; top: var(--m-fbtn); height: var(--h-fbtn); line-height: var(--lh-fbtn); padding: 0 var(--p18); box-sizing: border-box;
     font-size: var(--fs-s); border: 1dp var(--line-ctl); background-color: var(--c-ctl-hi); color: var(--c-t1);
 }
-.sfoot .reset { left: 366dp; }
-.sfoot .save { left: 486dp; font-size: var(--fs-btn-d); line-height: var(--lh-save); background-color: var(--acc); border-color: var(--acc); color: var(--play-text); }
+.sfoot .reset { left: 450dp; }
+.sfoot .save { left: 570dp; font-size: var(--fs-btn-d); line-height: var(--lh-save); background-color: var(--acc); border-color: var(--acc); color: var(--play-text); }
 .sfoot .btn:hover { border-color: var(--c-t2); }
 .sfoot .save:hover { border-color: var(--c-white); }
-.sfoot .note { position: absolute; left: 586dp; top: 0; height: var(--h-foot); line-height: var(--lh-note); font-size: var(--fs-m); color: var(--c-ok); }
+.sfoot .note { position: absolute; left: 670dp; top: 0; height: var(--h-foot); line-height: var(--lh-note); font-size: var(--fs-m); color: var(--c-ok); }
 
 /* -- Dialogs (dialog.rml), over the page -- */
 body.dialog { background-color: transparent; }

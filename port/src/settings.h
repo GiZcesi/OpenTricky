@@ -103,7 +103,7 @@ enum {
     S_LIGHTMAP_SMOOTH, S_LOOK_LIKE_XBOX,
     /* AUDIO */
     S_SPEAKERS, S_AUDIO_DELAY, S_LAUNCHER_MUSIC, S_LAUNCHER_SOUNDS,
-    /* CONTROLS (and S_PS_CONTROLLERS below) */
+    /* CONTROLS */
     S_BUTTON_STYLE,
     S_KEY_FIRST,
     S_PAD_FIRST = S_KEY_FIRST + SETTINGS_KEY_CONTROLS,
@@ -115,9 +115,7 @@ enum {
     /* hidden */
     S_SMOOTH_MOTION, S_HD_TEXTURES_MENUS, S_FIX_CULL_WINDING, S_FIX_OCCLUSION,
     S_FIX_TEX_PASSTHROUGH, S_FIX_GAMMA, S_FIX_KICKWAIT, S_TC_GHOST_OPACITY,
-    /* CONTROLS, added last so that no other id moves (a tab shows its
-     * settings in the order of their ids, the file writes each section's
-     * keys together) */
+    /* hidden, the last one so that no other id moves */
     S_PS_CONTROLLERS,
     SETTINGS_COUNT
 };
