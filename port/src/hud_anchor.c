@@ -9,6 +9,7 @@
 #include <windows.h>
 #include "recomp/recomp_types.h"
 #include "hud_anchor.h"
+#include "hud_anchor_rule.h"
 #include "../../xboxrecomp/src/kernel/xbox_logstats.h"
 #include "aspect.h"
 
@@ -51,6 +52,9 @@ static int   s_slide = 1;           /* XBOX_FIX_HUD_ANCHOR: 1 (default) or 2 sli
 static int   s_side = 1;            /* XBOX_FIX_HUD_ANCHOR=1 (default): elements join on the same side only (2: they need not) */
 static int   s_tall_join = 1;       /* XBOX_FIX_HUD_TALL=0: a tall narrow element joins a wider one stacked 16 px apart at most, as before (tests) */
 static int   s_gauge = 1;           /* XBOX_FIX_HUD_GAUGE=0: the Tricky gauge's pieces join by the general rules, as before (tests) */
+static int   s_labels = 1;          /* XBOX_FIX_HUD_LABELS=0: the messages too, and an anchor that slides between two thirds (tests) */
+static int   s_names_scale = 1;     /* XBOX_FIX_NAMES_SCALE=0: the tricks' names at the title's size, their lines touching (tests) */
+static int   s_bar_meet = 1;        /* XBOX_FIX_HUD_BAR=0: what starts above a bar's top joins the place, then rides the bar, as before (tests) */
 static int   s_banner_watch;        /* the 0xD2D80 hook looks at what the banner draws */
 static int   s_panel_log;           /* XBOX_PANEL_LOG=1 (diagnostic) */
 static int   s_panel_backing = 1;   /* XBOX_FIX_PANEL_BACKING=0: a backing inset from one end keeps that side (tests) */
@@ -152,7 +156,7 @@ void hud_anchor_set(double shape, int mode, int size)
                s_race2d == 2 ? ", finish banner with the race HUD" : "");
     if (g_hud_anchor_on)
         printf("HUD:        proportional, size %d%%, x %.4f y %.4f, anchors %s\n", s_size, kx, ky,
-               !s_slide ? "by thirds" : s_side ? "sliding, joined on the same side" : "sliding");
+               !s_slide ? "by thirds" : s_labels ? "by place" : s_side ? "sliding, joined on the same side" : "sliding");
     else
         printf("HUD:        %s\n", s_mode == HUD_SHAPE_XBOX
                ? "like the Xbox (stretched to the screen)" : "as drawn by the title (4:3, 100%)");
@@ -179,7 +183,9 @@ static struct {
     uint32_t obj, base, gen;
     View     view;
     uint32_t seg;               /* the HUD call that appended it */
-    uint32_t gauge;             /* appended by the block of 0xC44E0 that draws the Tricky gauge */
+    uint32_t item;              /* the thing it is a piece of (hud_anchor_item), 0: none */
+    uint32_t moving;            /* a label on its way: its anchor is ax, ay, wherever its quads are */
+    float    ax, ay;
     uint32_t frame, tag, tag_y; /* the render frame the tags were worked out for */
 } s_tag[NTAG];
 static unsigned long long s_marked, s_found, s_full, s_elements, s_stale;
@@ -209,13 +215,26 @@ static int mark_live(unsigned h)
     return b < NBUF && s_buf[b].gen == s_tag[h].gen;
 }
 
-static void mark_put(uint32_t obj, uint32_t base, uint32_t gen, const View *v, uint32_t seg, uint32_t gauge)
+/* What the HUD call under way drew as one thing: its records, from e0 to e1 in each view's list; the places of a label on
+ * its way (in the player's view) and how far it is. */
+#define MAX_ITEM 32
+typedef struct { uint32_t e0[VIEW_COUNT], e1[VIEW_COUNT]; int moving; float x0, y0, x1, y1, way; } Item;
+static Item s_item[MAX_ITEM];
+static int  s_items, s_item_open;
+
+static void mark_put(uint32_t obj, uint32_t base, uint32_t gen, const View *v, uint32_t seg, int item)
 {
     unsigned h = slot_of(obj), i;
     for (i = 0; i < 16u; i++, h = (h + 1u) & (NTAG - 1u)) {
         if (!s_tag[h].obj || s_tag[h].obj == obj || !mark_live(h)) {
             s_tag[h].obj = obj; s_tag[h].base = base; s_tag[h].gen = gen; s_tag[h].view = *v; s_tag[h].seg = seg;
-            s_tag[h].gauge = gauge;
+            s_tag[h].item = item < 0 ? 0u : seg * MAX_ITEM + (uint32_t)item + 1u;
+            s_tag[h].moving = item >= 0 && s_item[item].moving;
+            if (s_tag[h].moving) {
+                const Item *t = &s_item[item];
+                s_tag[h].ax = hud_way_anchor(v->x + t->x0, v->x + t->x1, t->way, v->x, v->w);
+                s_tag[h].ay = hud_way_anchor(v->y + t->y0, v->y + t->y1, t->way, v->y, v->h);
+            }
             s_tag[h].frame = 0; s_tag[h].tag = s_tag[h].tag_y = 0;
             s_marked++;
             return;
@@ -238,27 +257,100 @@ static int mark_find(uint32_t obj, uint32_t base)
     return -1;
 }
 
-/* The Tricky gauge as the game draws it: one block of 0xC44E0's code, from
- * 0xC4648 to 0xC4F6E -- the rail and its rings, the head (the ball), the
- * logo's six letters, the marks under the rail, the S under the rail's foot,
- * each part under its bit of HUD + 0xFC (0x1000, 0x2000, 0x8000, 0x4000,
- * 0x80) -- whose two ends the regen marks (port/tools/fork/fix_hudgauge.py).
- * What that block appends to a view's list, [e0, e1), is the gauge. Game
- * thread only. */
-static struct { uint32_t e0, e1; } s_gauge_rng[VIEW_COUNT];
-static int s_gauge_open;
+/* The tricks' names: the race overlay writes them with sub_000CF010, the words stacked upwards from a fixed last line, each
+ * line measured (0xC2940) and written centred (0xC24F0), one under the other by the font's line height times the text's
+ * scale plus 4 units of the 640x480 screen. The names are drawn about 1.4 times the font's size: a line's descenders and its
+ * shadow (2 units lower) fell on the next line's capitals. The lines, their words and the pitch stay the title's; each line
+ * is written a tenth smaller, around the same middle (the width the title measured for it): the letters clear each other,
+ * the shadow barely touches. port/tools/fork/fix_namesscale.py marks that call (hud_anchor_names). */
+#define NAMES_SCALE      0.9f
+static int s_names_now;                 /* the race overlay is writing the names */
+static int32_t s_names_w;               /* the width the title measured for the line it writes next */
 
-void hud_anchor_gauge(int begin)
+void hud_anchor_names(int on) { s_names_now = on && s_names_scale; }
+
+void sub_000C2940(void);
+void hook_hud_000C2940(void) { sub_000C2940(); if (s_names_now) s_names_w = (int32_t)g_eax; }
+
+/* 0xC24F0's arguments on the guest stack: font, scale, x (the left of a line the title centred), y, text. The caller pops
+ * them unread. */
+static void names_smaller(void)
 {
-    uint32_t gfx = MEM32(GFX_GLOBAL), views;
+    const uint32_t a = g_esp;
+    float s = MEMF(a + 8u);
+    MEMF(a + 8u) = s * NAMES_SCALE;
+    MEMF(a + 0xCu) += 0.5f * (float)s_names_w * (1.0f - NAMES_SCALE);
+}
+
+/* The things the HUD draws in a block of code of their own: the Tricky gauge (0xC4648-0xC4F6E: the rail and its rings,
+ * the head, the logo's six letters, the marks and the S under the rail), the points of the trick under way, the countdown
+ * of the last seconds, and each label of the tricks' counter -- an entry of the rider's twelve (rider + 0x577C, 0x14 bytes:
+ * kind, value, duration, elapsed time). The regen marks where each block starts and ends (port/tools/fork/fix_huditems.py):
+ * what it appends to a view's list is one element. Game thread only.
+ *
+ * The labels of kind 2 and 3 are a trick's points flying from their banner to the score (0xC6220): the title moves them
+ * from one cell of its layout to the other. Kind 1 is the points lost at a fall (review hud-j3): their digits fall
+ * from the banner's cell down the screen in 1.5 s (0xCA410 adds time times speed to each digit's height), anchored all the
+ * way at that cell, else they jumped at each third of the screen (81 px in 1080p at 85 %). The labels are the only things
+ * of the race HUD that change place (hud_anchor_rule.h hud_label_motion). */
+#define HUD_LAYOUT_SET  0x001E9418u     /* the layout in use: one per way of sharing the screen */
+#define HUD_LAYOUT_SIZE 0x424u
+#define HUD_CELL_SCORE  0x001E87F8u     /* cells: x, y, ... in the player's view */
+#define HUD_CELL_POINTS 0x001E8A00u
+
+static void item_ends(uint32_t *e)
+{
+    uint32_t gfx = MEM32(GFX_GLOBAL), views = gfx ? MEM32(gfx + GFX_VIEWS) : 0u;
     int i;
-    if (!gfx || (views = MEM32(gfx + GFX_VIEWS)) < 0x1000u) return;
-    for (i = 0; i < VIEW_COUNT; i++) {
-        uint32_t e = MEM32(views + (uint32_t)i * VIEW_STRIDE + VIEW_LIST_END);
-        if (begin) s_gauge_rng[i].e0 = s_gauge_rng[i].e1 = e;
-        else if (s_gauge_open) s_gauge_rng[i].e1 = e;
+    for (i = 0; i < VIEW_COUNT; i++)
+        e[i] = views < 0x1000u ? 0u : MEM32(views + (uint32_t)i * VIEW_STRIDE + VIEW_LIST_END);
+}
+
+void hud_anchor_item_end(void)
+{
+    if (!s_item_open) return;
+    s_item_open = 0;
+    item_ends(s_item[s_items].e1);
+    if (memcmp(s_item[s_items].e0, s_item[s_items].e1, sizeof s_item[0].e0)) s_items++;     /* nothing drawn: forgotten */
+}
+
+void hud_anchor_item(int gauge, uint32_t label)
+{
+    Item *t;
+    uint32_t kind;
+    float all;
+    hud_anchor_item_end();
+    if (!(gauge ? s_gauge : s_labels) || s_items >= MAX_ITEM) return;
+    t = &s_item[s_items];
+    memset(t, 0, sizeof *t);
+    item_ends(t->e0);
+    s_item_open = 1;
+    if (label < 0x1000u) return;
+    kind = MEM32(label);
+    if (hud_label_motion(kind) == HUD_LABEL_FALLS) {    /* the banner cell's anchor while it falls */
+        uint32_t cells = MEM32(HUD_LAYOUT_SET) * HUD_LAYOUT_SIZE;
+        t->moving = 1;
+        t->x0 = t->x1 = MEMF(HUD_CELL_POINTS + cells); t->y0 = t->y1 = MEMF(HUD_CELL_POINTS + cells + 4u);
+        t->way = 0.0f;
+        return;
     }
-    s_gauge_open = begin;
+    if (hud_label_motion(kind) != HUD_LABEL_FLIES) return;
+    all = MEMF(label + 8u);
+    if (all > 0.0f) {
+        uint32_t cells = MEM32(HUD_LAYOUT_SET) * HUD_LAYOUT_SIZE;
+        t->moving = 1;
+        t->x0 = MEMF(HUD_CELL_POINTS + cells); t->y0 = MEMF(HUD_CELL_POINTS + cells + 4u);
+        t->x1 = MEMF(HUD_CELL_SCORE + cells);  t->y1 = MEMF(HUD_CELL_SCORE + cells + 4u);
+        t->way = hud_way(MEMF(label + 0xCu) / all);
+    }
+}
+
+/* The item of the record at r in view i's list, or -1. */
+static int item_of(int i, uint32_t r)
+{
+    int k;
+    for (k = 0; k < s_items; k++) if (r >= s_item[k].e0[i] && r < s_item[k].e1[i]) return k;
+    return -1;
 }
 
 /* The race HUD is two methods of the HUD object (vtable 0x19BE20): 0xC9BB0
@@ -276,7 +368,7 @@ static void hud_call(void (*body)(void), int has_view)
     uint32_t seg;
     int i;
 
-    if ((!g_hud_anchor_on && !g_box_on && !g_panel_on) || !gfx) { body(); return; }   /* the panels leave the race HUD out */
+    if ((!g_hud_anchor_on && !g_box_on && !g_panel_on && !g_hud_elements_on) || !gfx) { body(); return; }   /* the panels leave the race HUD out */
     if (has_view) {
         /* (rider, y, x, width, height): the player's view in 640x480 */
         vw.y = MEMF(g_esp + 8u);
@@ -301,10 +393,7 @@ static void hud_call(void (*body)(void), int has_view)
         }
     }
     seg = ++s_seg;
-    if (body == sub_000C44E0) {     /* the gauge's block of this call (hud_anchor_gauge) */
-        memset(s_gauge_rng, 0, sizeof s_gauge_rng);
-        s_gauge_open = 0;
-    }
+    if (has_view) s_items = s_item_open = 0;    /* the things this call draws (hud_anchor_item) */
     views = MEM32(gfx + GFX_VIEWS);
     for (i = 0; i < VIEW_COUNT; i++) {
         unsigned b;
@@ -317,7 +406,7 @@ static void hud_call(void (*body)(void), int has_view)
         s_buf[b].calls++;
     }
     body();
-    if (body == sub_000C44E0 && s_gauge_open) hud_anchor_gauge(0);
+    if (has_view) hud_anchor_item_end();
     for (i = 0; i < VIEW_COUNT; i++) {
         uint32_t e1 = MEM32(views + (uint32_t)i * VIEW_STRIDE + VIEW_LIST_END);
         unsigned b;
@@ -325,8 +414,7 @@ static void hud_call(void (*body)(void), int has_view)
         s_buf[b].last_end = e1;
         if (has_view) {
             for (r = e0[i]; r < e1; r += 0x18u)
-                if (MEM32(r)) mark_put(MEM32(r), base[i], s_buf[b].gen, &vw, seg,
-                                       body == sub_000C44E0 && r >= s_gauge_rng[i].e0 && r < s_gauge_rng[i].e1);
+                if (MEM32(r)) mark_put(MEM32(r), base[i], s_buf[b].gen, &vw, seg, item_of(i, r));
         } else {
             /* the method: what its inner calls did not mark takes the view
              * of the next marked record */
@@ -337,14 +425,17 @@ static void hud_call(void (*body)(void), int has_view)
                 if (!MEM32(r)) continue;
                 h = mark_find(MEM32(r), base[i]);
                 if (h >= 0) { next = s_tag[h].view; continue; }
-                mark_put(MEM32(r), base[i], s_buf[b].gen, &next, seg, 0);
+                mark_put(MEM32(r), base[i], s_buf[b].gen, &next, seg, -1);
             }
         }
     }
 }
 
 void hook_hud_000C6730(void) { hud_call(sub_000C6730, 1); }
-void hook_hud_000C44E0(void) { hud_call(sub_000C44E0, 1); }
+void hook_hud_000C44E0(void)
+{
+    hud_call(sub_000C44E0, 1);
+}
 /* The race HUD's methods called since the last RenderFrame started (H1): the
  * image that RenderFrame draws shows the race HUD (the HD HUD's font gate,
  * hud_anchor_hd_gate). Every render fills the HUD's lists that the next
@@ -454,16 +545,27 @@ void hook_hud_000D2D80(void)
  * HUD functions), so the first HUD record drawn from a list works out the
  * whole list: records close to each other -- overlapping rows, a gap under
  * a glyph's height -- make one element (a string with its shadow, a number
- * with its label), and the element goes to one anchor: the left edge of the
- * player's view when its centre is in the left third, the right edge in the
- * right third, the centre in the middle third (with a ramp to the edges at
- * both ends of it, see anchor_of), and the same for the top and the bottom.
+ * with its label), and what the title draws as one thing is one element
+ * (hud_anchor_item). The element goes to one anchor, its place's
+ * (hud_anchor_rule.h): the left edge of the player's view when its centre is
+ * in the left third, the right edge in the right third, else the centre, and
+ * the same for the top and the bottom; a trick's points flying to the score
+ * have theirs on the way between the two.
  * An element nearly as wide as the view (wipes, fades) keeps the stretch. */
 #define MAX_REC 512
 
-typedef struct { float x0, x1, y0, y1; } Box;
+typedef struct { float x0, x1, y0, y1; int seen; } Box;      /* seen: a vertex of it at least is not wholly transparent */
+static const Box k_no_box = { 1e30f, -1e30f, 1e30f, -1e30f, 0 };
 
 static int box_valid(const Box *b) { return b->x0 <= b->x1 && b->y0 <= b->y1; }
+
+static void box_add(Box *b, const Box *q)
+{
+    if (q->x0 < b->x0) b->x0 = q->x0;
+    if (q->x1 > b->x1) b->x1 = q->x1;
+    if (q->y0 < b->y0) b->y0 = q->y0;
+    if (q->y1 > b->y1) b->y1 = q->y1;
+}
 
 static int data_ok(uint32_t va, uint32_t bytes)
 {
@@ -474,23 +576,24 @@ static int data_ok(uint32_t va, uint32_t bytes)
  * empty if a vertex is missing or off the 640x480 screen by far. */
 static Box box_from(uint32_t gfx, uint32_t obj, uint32_t vt, uint32_t vb_slot)
 {
-    Box b = { 1e30f, -1e30f, 1e30f, -1e30f }, none = b;
+    Box b = k_no_box;
     uint32_t node, vb, data, first, n, k, hops;
     vb = MEM32(gfx + vb_slot + 4u * MEM32(gfx + GFX_FRAME_BUF));
-    if (vb < 0x1000u) return none;
+    if (vb < 0x1000u) return k_no_box;
     data = MEM32(vb + 4u) | 0x80000000u;
     for (node = obj, hops = 0; node && hops < 64u; node = MEM32(node + 4u), hops++) {
         if (MEM32(node) != vt) break;
         if (vt == VT_RACE_QUADS) { first = (uint32_t)(int32_t)(int16_t)MEM16(node + 0xAu); n = 4; }
         else { first = MEM32(node + 0xCu); n = MEM32(node + 8u); if (n > 64u) n = 64u; }
-        if (!data_ok(data + first * 0x20u, n * 0x20u)) return none;
+        if (!data_ok(data + first * 0x20u, n * 0x20u)) return k_no_box;
         for (k = 0; k < n; k++) {
             float x = MEMF(data + (first + k) * 0x20u), y = MEMF(data + (first + k) * 0x20u + 4u);
-            if (!(x > -128.0f && x < 768.0f && y > -128.0f && y < 608.0f)) return none;
+            if (!(x > -128.0f && x < 768.0f && y > -128.0f && y < 608.0f)) return k_no_box;
             if (x < b.x0) b.x0 = x;
             if (x > b.x1) b.x1 = x;
             if (y < b.y0) b.y0 = y;
             if (y > b.y1) b.y1 = y;
+            b.seen |= MEM8(data + (first + k) * 0x20u + 0x13u) != 0;        /* its colour's opacity */
         }
     }
     return b;
@@ -501,7 +604,7 @@ static Box box_from(uint32_t gfx, uint32_t obj, uint32_t vt, uint32_t vb_slot)
  * the frame is drawn): the buffer whose vertices make sense wins. */
 static Box record_box(uint32_t gfx, uint32_t obj)
 {
-    Box b = { 1e30f, -1e30f, 1e30f, -1e30f };
+    Box b = k_no_box;
     uint32_t vt;
     if (!obj) return b;
     vt = MEM32(obj);
@@ -606,20 +709,49 @@ static int one_line(const Box *a, const Box *b)
     return near_box(a, b) || near_box(b, a);
 }
 
-/* Anchor of a coordinate range [lo, hi] in the view's [o, o + len], by the
- * third its centre c falls in: the start, the end or, in the middle third,
- * the middle. With XBOX_FIX_HUD_ANCHOR (default) the middle keeps a plateau
- * of half-width len / 16 around the view's centre (the centred texts), and
- * at its two ends the anchor ramps linearly to the edge of the next third:
- * an element that moves across a third (a trick's points falling off the
- * screen, a score flying to its counter) moves on without a jump, a little
- * faster while it crosses the ramp (the point drawn, a + (c - a) k, always
- * follows c in its direction). An element over half the view long (the
- * Tricky gauge, the progress bar: their box changes with what they show)
- * never moves across: it keeps the anchor by thirds. */
+/* A short element (under 64 high) lies on a bar -- a tall narrow element: 64 high at least, half as wide at most -- over
+ * its columns, its rows meeting the bar's (2 px of slack). XBOX_FIX_HUD_BAR=0 (tests), as before: only wholly within the
+ * bar's rows (meet 0). CHECKPOINT comes in above the left bar's top (its rows from 80 to 92, the bar's from 90) and
+ * slides down: within the rows only, it had the anchor of the place it was joined to (0, 0) for its first 47 ticks, then
+ * the bar's (0, 240): at 85 % it jumped 36 px down at once.
+ * Rows that only meet hold for a bar of pieces (the left one) only: the Tricky gauge is one item whose top rises
+ * to 63 while it plays, and the score over it (rows 30 to 64, the points landing) met it there and rode it, anchored at
+ * (640, 240) for those images: 0.075 of the height down at once at 85 %. Over an item, wholly within its rows, as before. */
+static int lies_on(const Box *e, const Box *b, int meet)
+{
+    float h = b->y1 - b->y0;
+    if (e->y1 - e->y0 >= 64.0f || h < 64.0f || b->x1 - b->x0 > 0.5f * h || e->x0 > b->x1 || e->x1 < b->x0) return 0;
+    return meet ? e->y1 >= b->y0 - 2.0f && e->y0 <= b->y1 + 2.0f : e->y0 >= b->y0 - 2.0f && e->y1 <= b->y1 + 2.0f;
+}
+
+/* XBOX_FIX_HUD_BAR (default): two elements of the HUD (roots ri, rj) are not joined when one lies on a bar of the view
+ * (an element other than the two) and the other, short, does not: what lies on a bar rides it (work_out_list), and the
+ * place over the left bar (drawn by the same call as CHECKPOINT) keeps its own anchor. A bar's pieces (tall) and its
+ * caps join it as before. */
+static int uf_root(int *p, int i);
+static int joins_off_bar(int ri, int rj, const Box *eb, int *par, const int *slot, const uint32_t *it, int n)
+{
+    int k;
+    if (!s_bar_meet) return 0;
+    for (k = 0; k < n; k++) {
+        int a, b;
+        if (k == ri || k == rj || uf_root(par, k) != k ||
+            memcmp(&s_tag[slot[ri]].view, &s_tag[slot[k]].view, sizeof(View))) continue;
+        a = lies_on(&eb[ri], &eb[k], !it[k]);
+        b = lies_on(&eb[rj], &eb[k], !it[k]);
+        if ((a && !b && eb[rj].y1 - eb[rj].y0 < 64.0f) || (b && !a && eb[ri].y1 - eb[ri].y0 < 64.0f)) return 1;
+    }
+    return 0;
+}
+
+/* Anchor of an element that stays where it is, its box's side [lo, hi] in the view's [o, o + len]: the anchor of its
+ * centre's place (hud_anchor_rule.h). XBOX_FIX_HUD_LABELS=0, as before (tests): in the middle third, off a plateau of
+ * half-width len / 16, the anchor ramped to the edge of the next third, for what moves across: the points flying to the
+ * score rushed over the ramp and crawled after it, the more so the wider the screen, and a text growing on a third slid. */
 static float anchor_of(float lo, float hi, float o, float len)
 {
     float c = 0.5f * (lo + hi), t, r, d;
+    if (s_labels) return hud_place_anchor(c, o, len);
     if (c < o + len / 3.0f) return o;
     if (c > o + 2.0f * len / 3.0f) return o + len;
     if (!s_slide || hi - lo >= 0.5f * len) return o + 0.5f * len;
@@ -650,7 +782,7 @@ static void diag_record(uint32_t gfx, uint32_t obj, int h, const Box *b)
                 s_frame, obj, MEM32(obj), s_tag[h].seg);
         return;
     }
-    if (b->x1 - b->x0 >= 0.9f * s_tag[h].view.w) {
+    if (b->x1 - b->x0 >= 0.9f * s_tag[h].view.w && !s_tag[h].item) {
         fprintf(stderr, "[HUDDIAG] frame %u record %08X seg %u: full width %.1f..%.1f x %.1f..%.1f, drawn unscaled\n",
                 s_frame, obj, s_tag[h].seg, b->x0, b->x1, b->y0, b->y1);
         return;
@@ -665,23 +797,20 @@ static void diag_record(uint32_t gfx, uint32_t obj, int h, const Box *b)
     }
 }
 
-/* XBOX_FIX_HUD_GAUGE (default): the Tricky gauge is one element, apart from
- * everything else, as the game draws it: its pieces are the records that the
- * gauge's block of 0xC44E0 appends (hud_anchor_gauge, s_tag[].gauge) -- the
- * rail and its rings, the head, the logo's letters (silver, or red once won:
- * other sizes), the marks and the S under the rail. They join each other whatever their
- * gaps, and never anything else. Joined by nearness, as the ball spun edge on
- * the head lost its link to the rail and took the top anchor (36 px up at
- * 85 %), the logo's letters joined a trick's banner flying past (anchored in
- * the middle: 165 px left), and a points label or a banner's end flying to the
- * score joined the gauge and left it again. */
+/* The things marked (hud_anchor_item) are one element each, apart from everything else, as the title draws them: their
+ * pieces join each other whatever their gaps, and never anything else. Joined by nearness (XBOX_FIX_HUD_GAUGE=0,
+ * XBOX_FIX_HUD_LABELS=0, tests), as the ball spun edge on the Tricky gauge's head lost its link to the rail and took the
+ * top anchor, the logo's letters joined a trick's banner flying past, a points label flying to the score joined the gauge
+ * and left it again, and the two lines of a message (its words, its points) took an anchor each. */
+
 
 static void work_out_list(uint32_t gfx, uint32_t base, uint32_t end)
 {
-    static Box rb[MAX_REC], eb[MAX_REC];
+    static Box rb[MAX_REC], eb[MAX_REC], sb[MAX_REC];
     static int slot[MAX_REC], par[MAX_REC];
     static uint32_t vt[MAX_REC];
-    static unsigned char gz[MAX_REC];
+    static uint32_t it[MAX_REC];                /* the thing it is a piece of, 0: none */
+    static int ride[MAX_REC];                   /* the bar an element lies on, -1: none */
     uint32_t r;
     int n = 0, i, j, ne = 0, changed, pass;
 
@@ -690,19 +819,25 @@ static void work_out_list(uint32_t gfx, uint32_t base, uint32_t end)
         if (h < 0) continue;
         s_tag[h].frame = s_frame;
         s_tag[h].tag = s_tag[h].tag_y = 0;
+        if (s_tag[h].moving) {          /* known wherever its quads are: off the screen too, past the score */
+            s_tag[h].tag   = (HUD_TAG_MAGIC << 16) | 0x8000u | q16(s_tag[h].ax);
+            s_tag[h].tag_y = (HUD_TAG_MAGIC_Y << 16) | q16(s_tag[h].ay);
+        }
         rb[n] = record_box(gfx, MEM32(r));
         if (s_diag >= 2) diag_record(gfx, MEM32(r), h, &rb[n]);
         if (!box_valid(&rb[n])) continue;
-        if (rb[n].x1 - rb[n].x0 >= 0.9f * s_tag[h].view.w) continue;  /* full width (fades, wipes): stretched */
+        /* full width (fades, wipes): stretched. Not a text of the HUD's own (hud_anchor_item): "2 LAPS TO GO" grows past that
+         * width before it fades, and jumped there from the race HUD's shape and size to the whole screen's */
+        if (rb[n].x1 - rb[n].x0 >= 0.9f * s_tag[h].view.w && !s_tag[h].item) continue;
         slot[n] = h;
         par[n] = n;
         vt[n] = MEM32(MEM32(r));
         if (s_diag >= 4)
-            fprintf(stderr, "[HUDREC] frame %u list %u rec %d seg %u vt %08X %.1f..%.1f x %.1f..%.1f gauge %u\n", s_frame, s_lists, n,
-                    s_tag[h].seg, vt[n], rb[n].x0, rb[n].x1, rb[n].y0, rb[n].y1, s_tag[h].gauge);
+            fprintf(stderr, "[HUDREC] frame %u list %u rec %d seg %u vt %08X %.1f..%.1f x %.1f..%.1f item %u\n", s_frame, s_lists, n,
+                    s_tag[h].seg, vt[n], rb[n].x0, rb[n].x1, rb[n].y0, rb[n].y1, s_tag[h].item);
         n++;
     }
-    for (i = 0; i < n; i++) gz[i] = s_gauge && s_slide && s_tag[slot[i]].gauge;
+    for (i = 0; i < n; i++) it[i] = s_slide ? s_tag[slot[i]].item : 0u;
     /* Elements: records joined by nearness, until nothing joins any more
      * (a string's shadow and its glyphs, from either end). */
     for (i = 0; i < n; i++) eb[i] = rb[i];
@@ -714,14 +849,15 @@ static void work_out_list(uint32_t gfx, uint32_t base, uint32_t end)
             for (j = i + 1; j < n; j++) {
                 int rj = uf_root(par, j);
                 int kind = 1;
-                if (ri == rj || s_tag[slot[ri]].seg != s_tag[slot[rj]].seg || gz[ri] != gz[rj]) continue;
-                if (gz[ri]) {
-                    /* two pieces of the Tricky gauge: one element */
+                if (ri == rj || s_tag[slot[ri]].seg != s_tag[slot[rj]].seg || it[ri] != it[rj]) continue;
+                if (it[ri]) {
+                    /* two pieces of one thing: one element */
                 } else if (pass == 0) {
                     if (!one_line(&eb[ri], &eb[rj]) || eb[ri].x1 - eb[rj].x0 > 0.6f * s_tag[slot[i]].view.w ||
                         eb[rj].x1 - eb[ri].x0 > 0.6f * s_tag[slot[i]].view.w) continue;
                 } else if (!(kind = joinable(&eb[ri], &eb[rj], s_tag[slot[i]].view.w))) continue;
-                if (!gz[ri] && pass == 1 && (s_side || s_diag >= 3)) {
+                if (!it[ri] && pass == 1 && s_labels && joins_off_bar(ri, rj, eb, par, slot, it, n)) continue;
+                if (!it[ri] && pass == 1 && (s_side || s_diag >= 3)) {
                     int ok = same_side(&eb[ri], &eb[rj], &s_tag[slot[i]].view, kind);
                     if (s_diag >= 3 && (!ok || side_of(eb[ri].x0, eb[ri].x1, 0.0f, 640.0f) != side_of(eb[rj].x0, eb[rj].x1, 0.0f, 640.0f) ||
                                         side_of(eb[ri].y0, eb[ri].y1, 0.0f, 480.0f) != side_of(eb[rj].y0, eb[rj].y1, 0.0f, 480.0f)))
@@ -732,19 +868,36 @@ static void work_out_list(uint32_t gfx, uint32_t base, uint32_t end)
                     if (s_side && !ok) continue;
                 }
                 par[rj] = ri;
-                if (eb[rj].x0 < eb[ri].x0) eb[ri].x0 = eb[rj].x0;
-                if (eb[rj].x1 > eb[ri].x1) eb[ri].x1 = eb[rj].x1;
-                if (eb[rj].y0 < eb[ri].y0) eb[ri].y0 = eb[rj].y0;
-                if (eb[rj].y1 > eb[ri].y1) eb[ri].y1 = eb[rj].y1;
+                box_add(&eb[ri], &eb[rj]);
                 changed = 1;
             }
         }
     } while (changed);
+    /* An element that lies on a bar (lies_on), in the same view, rides it and has the bar's anchor, whatever HUD call drew
+     * it. The race overlay writes CHECKPOINT beside its marker on the left bar and slides it from the bar's top to its
+     * bottom: on its own, it changed anchor each time its middle crossed a third (36 px at once at 85 %), and left its
+     * marker behind. */
     for (i = 0; i < n; i++) {
-        int ri = uf_root(par, i);
+        ride[i] = -1;
+        if (uf_root(par, i) != i || it[i] || s_tag[slot[i]].moving || eb[i].y1 - eb[i].y0 >= 64.0f) continue;
+        for (j = 0; j < n; j++) {
+            if (j == i || uf_root(par, j) != j || memcmp(&s_tag[slot[i]].view, &s_tag[slot[j]].view, sizeof(View))) continue;
+            if (lies_on(&eb[i], &eb[j], s_bar_meet && !it[j])) { ride[i] = j; break; }
+        }
+    }
+    /* What the screen shows of each element: its pieces that have a size and are not wholly transparent. The title
+     * goes on writing CHECKPOINT down the left bar, at opacity 0, long after the rider has left the gate behind (0xC78F6: 1
+     * within a quarter of the label's way, 0 from half of it): nobody sees it there, it takes nobody's place. The banner of a
+     * trick's points, leaving past the score, has its last piece at 0, 0, of no size: it is not the width of the screen. */
+    for (i = 0; i < n; i++) sb[i] = k_no_box;
+    for (i = 0; i < n; i++)
+        if (rb[i].seen && rb[i].x1 > rb[i].x0 && rb[i].y1 > rb[i].y0) box_add(&sb[uf_root(par, i)], &rb[i]);
+    for (i = 0; i < n; i++) {
+        int ri = uf_root(par, i), bi = s_labels && ride[ri] >= 0 ? ride[ri] : ri;
         const View *v = &s_tag[slot[ri]].view;
-        float ax = anchor_of(eb[ri].x0, eb[ri].x1, v->x, v->w);
-        float ay = anchor_of(eb[ri].y0, eb[ri].y1, v->y, v->h);
+        const int moving = s_tag[slot[ri]].moving;
+        float ax = moving ? s_tag[slot[ri]].ax : anchor_of(eb[bi].x0, eb[bi].x1, v->x, v->w);
+        float ay = moving ? s_tag[slot[ri]].ay : anchor_of(eb[bi].y0, eb[bi].y1, v->y, v->h);
         s_tag[slot[i]].tag   = (HUD_TAG_MAGIC << 16) | 0x8000u | q16(ax);
         s_tag[slot[i]].tag_y = (HUD_TAG_MAGIC_Y << 16) | q16(ay);
         if (ri != i) continue;
@@ -753,8 +906,11 @@ static void work_out_list(uint32_t gfx, uint32_t base, uint32_t end)
             /* the race's tick (race + 0x18), to line the elements up with a replay */
             uint32_t app = MEM32(0x001E3C7Cu), lvl = app >= 0x1000u ? MEM32(app + 0x72Cu) : 0u;
             uint32_t race = lvl >= 0x1000u ? MEM32(lvl + 0x1Cu) : 0u;
-            fprintf(stderr, "[HUD] frame %u tick %u element %.1f..%.1f x %.1f..%.1f -> anchor %.0f, %.0f\n", s_frame,
-                    race >= 0x1000u ? MEM32(race + 0x18u) : 0u, eb[i].x0, eb[i].x1, eb[i].y0, eb[i].y1, ax, ay);
+            const int seen = box_valid(&sb[i]);
+            const Box *b = seen ? &sb[i] : &eb[i];
+            fprintf(stderr, "[HUD] frame %u tick %u element %.1f..%.1f x %.1f..%.1f -> anchor %.1f, %.1f%s%s\n", s_frame,
+                    race >= 0x1000u ? MEM32(race + 0x18u) : 0u, b->x0, b->x1, b->y0, b->y1, ax, ay,
+                    moving ? " moving" : it[i] ? " item" : bi != ri ? " rides" : "", seen ? "" : " unseen");
         }
     }
     s_lists++;
@@ -781,30 +937,83 @@ static int race_state(void)
     return st > 0xFFFFu ? 0xFFFF : (int)st;
 }
 
+/* The shadow of the tricks' names. The title writes every text of the HUD twice (0xC2830 a text, 0xC2700 composed, 0xC24F0
+ * a number): in black 2 units right and down, as opaque as the text, then in its colour. Its thin letters (menu.ffn) are
+ * never quite opaque in its small atlas, and the shadow it gets is a grey; the HD HUD's letters are (nv2a_hudfont.h), and
+ * their shadow is as dark but sharp: it reads harder. Its opacity is a little lower there (0.85 of the text's). */
+#define TEXT_OPACITY    0x001BAF70u     /* the text's opacity, then its three colours */
+#define FONT_ATLAS_W    0x30u           /* a font: its atlas' width, 128 for menu.ffn alone */
+#define NAMES_ATLAS_W   128u
+#define NAMES_SHADOW    0.85f
+static int s_shadow_next;               /* the next text written is a shadow */
+static int s_frozen_hud;                /* the race froze with its HUD on screen (hud_anchor_hd_gate) */
+static int s_image_letters;             /* the image being made has the HD letters: its gate's answer */
+int hdtex_hud_letters(void);            /* nv2a_hdtex.c: the HD HUD on, its letters there */
+
+/* The answer already given for this image (hud_anchor_hd_gate) and the letters really there: with the HD HUD every text of
+ * the game, in the menus and the end screens too; without it (or without its folder) the game keeps its letters and their
+ * own shadow. */
+static int names_drawn(void)
+{
+    return s_image_letters && hdtex_hud_letters();
+}
+
+static void shadowed_text(void (*body)(void)) { s_shadow_next = 1; body(); s_shadow_next = 0; }
+
+static void write_text(void (*body)(void))
+{
+    const int shadow = s_shadow_next;
+    uint32_t kept;
+    s_shadow_next = 0;
+    if (!shadow || MEM32(g_ecx + FONT_ATLAS_W) != NAMES_ATLAS_W || !names_drawn()) { body(); return; }
+    kept = MEM32(TEXT_OPACITY);
+    MEMF(TEXT_OPACITY) *= NAMES_SHADOW;
+    body();
+    MEM32(TEXT_OPACITY) = kept;
+}
+
+void sub_000C2830(void);
+void sub_000C2700(void);
+void sub_000C24F0(void);
+void sub_000C23F0(void);
+void sub_000C22F0(void);
+void hook_hud_000C2830(void) { shadowed_text(sub_000C2830); }
+void hook_hud_000C2700(void) { shadowed_text(sub_000C2700); }
+void hook_hud_000C24F0(void) { if (s_names_now) names_smaller(); shadowed_text(sub_000C24F0); }
+void hook_hud_000C23F0(void) { write_text(sub_000C23F0); }
+void hook_hud_000C22F0(void) { write_text(sub_000C22F0); }
+
 /* The HD HUD's gate of the image RenderFrame starts: at each H1, on the game
  * thread; pass_tags writes it in the pushbuffer ahead of the image, and the
  * translator binds that image's fonts and HUD atlases by it (nv2a_hdtex.h,
  * hdtex_frame_gate), so each image has its own answer, at any frame rate.
- *   - The HUD's font is HD only while the race runs (countdown or race) with
- *     its HUD on screen: the menus and end screens, which draw with the same
- *     font, keep the game's own. After the finish the race state goes back
+ *   - The fonts: with the HD HUD, HD in every image. Its letters are the
+ *     game's own, drawn sharp (nv2a_hudfont.h), and every text of the game is
+ *     written with them, from the title screen to the results: none goes from
+ *     sharp to blurred on the way. A pack's fonts without the HD HUD (tests),
+ *     letters of another drawing, only while the race runs (countdown or
+ *     race) with its HUD on screen. After the finish the race state goes back
  *     to 4 while the results ("Top 5 Record Times", name entry) are shown
  *     over a replay of the race without its HUD: the HUD's methods (0xC9BB0 /
  *     0xC9D70) called for this image (s_hud_calls) tell the race HUD from
  *     those screens.
- *   - Neither the font nor the HUD's atlases in an image of a frozen race
- *     (s_tick_frozen above: the pause, its sub-screens -- options, trick
- *     book, "Are you sure?" -- and the other blocking overlays): the pause
- *     screen, its menu and the race HUD the game draws dimmed behind
- *     it, is drawn as with HD HUD off. */
+ *   - The HUD's atlases: HD, but in an image of a frozen race (s_tick_frozen
+ *     above: the pause, its sub-screens -- options, trick book, "Are you
+ *     sure?" -- and the other blocking overlays), which keeps what the race it
+ *     froze showed: the race HUD the game draws dimmed behind the menu stays
+ *     HD if it was on screen. */
 uint32_t hud_anchor_hd_gate(void)
 {
     int st = race_state(), hud = s_hud_calls > 0;
+    uint32_t gate = HUD_HDGATE_HUD;
     HUD_ORDER('F');
     s_hud_calls = 0;
-    if (st < 2) s_tick_frozen = 0;          /* out of a race (a race quit from its pause, too) */
-    else if (s_tick_frozen) return 0u;
-    return HUD_HDGATE_HUD | ((st == 3 || st == 4) && hud ? HUD_HDGATE_FONT : 0u);
+    if (st < 2) s_tick_frozen = s_frozen_hud = 0;       /* out of a race (a race quit from its pause, too) */
+    if (!s_tick_frozen) s_frozen_hud = (st == 3 || st == 4) && hud;
+    else if (!s_frozen_hud) gate = 0u;
+    if (s_frozen_hud || hdtex_hud_letters()) gate |= HUD_HDGATE_FONT;
+    s_image_letters = (gate & HUD_HDGATE_FONT) != 0u;
+    return gate;
 }
 
 static int frame_in_race(int st)
@@ -1306,5 +1515,11 @@ void (*hud_anchor_lookup(unsigned int xbox_va))(void)
     if (xbox_va == 0x000C9D70u) return hook_hud_000C9D70;
     if (xbox_va == 0x000D2D80u) return hook_hud_000D2D80;
     if (xbox_va == 0x000AB170u) return hook_hud_000AB170;
+    if (xbox_va == 0x000C2830u) return hook_hud_000C2830;
+    if (xbox_va == 0x000C2700u) return hook_hud_000C2700;
+    if (xbox_va == 0x000C24F0u) return hook_hud_000C24F0;
+    if (xbox_va == 0x000C23F0u) return hook_hud_000C23F0;
+    if (xbox_va == 0x000C22F0u) return hook_hud_000C22F0;
+    if (xbox_va == 0x000C2940u) return hook_hud_000C2940;
     return 0;
 }

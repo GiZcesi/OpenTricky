@@ -12,6 +12,7 @@
 #include "recomp/recomp_types.h"
 #include "../../xboxrecomp/src/kernel/xbox_perf.h"
 #include "fps_cap.h"
+#include "frame_clock.h"
 
 void sub_000AD4A0(void);
 void sub_000AB610(void);
@@ -37,7 +38,12 @@ static int s_nticks;
         perf_zone_leave(z, prev, perf_now() - t0);          \
     } while (0)
 
-static void hook_tick(void)  { ZONE(PZ_TICK, 0x000AD4A0u, sub_000AD4A0); s_nticks++; }
+static void hook_tick(void)
+{
+    perf_note_tick(frame_clock_tick_ref(), perf_now());
+    ZONE(PZ_TICK, 0x000AD4A0u, sub_000AD4A0);
+    s_nticks++;
+}
 static void hook_wait(void)  { ZONE(PZ_FWAIT, 0x000B2750u, sub_000B2750); }
 static void hook_render(void)
 {

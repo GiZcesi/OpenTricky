@@ -19,6 +19,7 @@ import re
 # at startup, so a by-value import would freeze the fallback layout.
 from .config import va_to_file_offset, is_code_address
 from .disasm import Disassembler
+from . import sse_ftz
 from .lifter import (Lifter, lift_basic_block, detect_seh_helpers,
                      FIN_SETTER, _make_condition, _is_flag_consumer,
                      _sets_flags)
@@ -367,6 +368,9 @@ class FunctionTranslator:
             extra_leaders=switch_leaders if switch_leaders else None)
         if not blocks:
             return None
+
+        # Does a rsqrtps here take a value computed here? (MXCSR's flush-to-zero)
+        self.lifter.sse_ftz = sse_ftz.follows_mode(name, blocks, start)
 
         # Get classification and ABI info
         cls_info = self.classification_db.get(start, {})

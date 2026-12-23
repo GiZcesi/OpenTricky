@@ -209,6 +209,8 @@ set(GAME_SOURCES
     src/perf_hooks.c
     src/xapi_input_hle.c
     src/recomp/recomp_probe.c
+    src/recomp/recomp_sse_approx.c
+    src/recomp/recomp_sse_ftz.c
 )
 
 # Build identity written into crash reports (crashreport.c): -DSSX_BUILD_ID=...
@@ -313,6 +315,17 @@ if(SSX_BUILD_TESTS)
     if(WIN32)
         target_link_libraries(settings_test PRIVATE shell32 ole32 uuid)
     endif()
+    # The render grid's place against the ticks (src/grid_phase.h), on a model
+    add_executable(grid_phase_test tests/grid_phase_test.c)
+    target_include_directories(grid_phase_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    if(NOT WIN32)
+        target_link_libraries(grid_phase_test PRIVATE m)
+    endif()
+    # Where the race HUD's elements are anchored, the way of a trick's points to the score
+    add_executable(hud_anchor_test tests/hud_anchor_test.c)
+    target_include_directories(hud_anchor_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    # The race display's letters drawn from their outlines, and their compressed atlas
+    add_executable(hudfont_test tests/hudfont_test.c)
     # Tick -> ns / us conversion of the APU and NV2A clocks (no overflow)
     add_executable(clock_test tests/clock_test.c)
     target_include_directories(clock_test PRIVATE
@@ -345,6 +358,13 @@ if(SSX_BUILD_TESTS AND SSX_PS_PADS)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_link_options(pad_sdl_test PRIVATE -static-libstdc++ -static-libgcc)
     endif()
+endif()
+
+# Host test of the title's controller calls in a hidden game (XBOX_HIDDEN):
+#   hidden_pads_test hidden, hidden_pads_test shown
+if(SSX_BUILD_TESTS)
+    add_executable(hidden_pads_test tests/hidden_pads_test.c)
+    target_include_directories(hidden_pads_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 endif()
 
 # The extras (extras.cmake): not in the stable build, OFF by default; not in

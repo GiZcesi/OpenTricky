@@ -41,8 +41,6 @@ endif()
 # project's CMAKE_C_FLAGS_RELEASE, -O3 for the game): the libraries below do
 # not force their own, so the runtime and the PFIFO pump are built like the game.
 
-# Option to build examples
-
 # ── Runtime Libraries ─────────────────────────────────────────
 
 # Platform: Win32/NT type vocabulary + POSIX implementation of generic

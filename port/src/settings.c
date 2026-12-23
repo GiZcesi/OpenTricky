@@ -243,11 +243,10 @@ static const SettingDef k_reg[SETTINGS_COUNT] = {
         BOOL_("1"), "XBOX_LIGHTMAP_FILTER", SETTING_PC, P("0", "1", "0") },
     /* The fixes of the port's picture (fog volumes, lens flares, board tops,
      * gamma): always on, no line, in no preset; the key of earlier versions is
-     * still read (a file is not "not understood") but changes nothing. Each fix
-     * can still be turned off alone for troubleshooting (the Fix* keys below). */
+     * still read (a file is not "not understood") but changes nothing. */
     [S_LOOK_LIKE_XBOX] = { "Graphics", "LookLikeXbox", T_NONE, NULL, "Picture fixes",
-        "Always on: the fog, lens flares, board tops and colours drawn as the game draws them. Ignored (see the Fix keys).",
-        BOOL_("1"), "XBOX_FIX_CULLWIND, XBOX_FIX_OCCLUSION, XBOX_FIX_TEXPASSTHRU, XBOX_FIX_GAMMA", SETTING_HIDDEN, NOP },
+        "Always on: the fog, lens flares, board tops and colours drawn as the game draws them. Ignored.",
+        BOOL_("1"), NULL, SETTING_HIDDEN, NOP },
 
     /* ── AUDIO ── */
     [S_SPEAKERS] = { "Audio", "Speakers", T_AUDIO, "GAME SOUND", "Speakers",
@@ -331,9 +330,6 @@ static const SettingDef k_reg[SETTINGS_COUNT] = {
     [S_MUTE_IN_BACKGROUND] = { "Game", "MuteInBackground", T_GAME, "IN THE BACKGROUND", "Mute the game",
         "Mutes the game while another window is in front.",
         BOOL_("1"), "XBOX_BACKGROUND_MUTE", SETTING_PENDING, NOP },
-    [S_TC_GHOST] = { "Game", "TimeChallengeGhost", T_NONE, NULL, "Ghost of your best run",
-        "Your best Time Challenge run on the track rides along, see-through. It cannot touch you or change your race.",
-        BOOL_("0"), "XBOX_TC_GHOST", SETTING_PC | SETTING_HIDDEN, P("0", "0", "0") },
 
     /* ── ADVANCED ── */
     [S_CHECK_UPDATES] = { "Launcher", "CheckForUpdates", T_ADVANCED, "UPDATES", "Check for updates",
@@ -342,7 +338,7 @@ static const SettingDef k_reg[SETTINGS_COUNT] = {
     [S_UPDATE_CHANNEL] = { "Launcher", "UpdateChannel", T_ADVANCED, "UPDATES", "Update channel",
         "Stable releases only, or betas too (newer, less tested).",
         CHOICE(k_update_channel, "stable"), NULL, SETTING_LAUNCHER, NOP },
-    [S_SKIP_LAUNCHER] = { "Launcher", "SkipLauncher", T_ADVANCED, "LAUNCH", "Skip launcher next time",
+    [S_SKIP_LAUNCHER] = { "Launcher", "SkipLauncher", T_ADVANCED, "LAUNCH", "Skip launcher",
         "Starts the game directly.",
         BOOL_("0"), NULL, SETTING_LAUNCHER, NOP },
     [S_SHOW_FPS] = { "Advanced", "ShowFrameRate", T_ADVANCED, "LAUNCH", "Show frame rate",
@@ -362,30 +358,9 @@ static const SettingDef k_reg[SETTINGS_COUNT] = {
         BOOL_("1"), NULL, 0, NOP },
 
     /* ── hidden: troubleshooting only, written only when changed ── */
-    [S_SMOOTH_MOTION] = { "Advanced", "SmoothMotion", T_NONE, NULL, "Smooth motion",
-        "Above 60 frames a second, the frames in between are interpolated (1, default); 0 shows each game step until the next.",
-        BOOL_("1"), "XBOX_FPS_INTERP", SETTING_HIDDEN, NOP },
     [S_HD_TEXTURES_MENUS] = { "Graphics", "HdTexturesMenus", T_NONE, NULL, "HD textures in menus",
         "1 = the HD pack also replaces the menu and interface pictures.",
         BOOL_("0"), "XBOX_HD_TEXTURES_MENUS", SETTING_HIDDEN, NOP },
-    [S_FIX_CULL_WINDING] = { "Graphics", "FixCullWinding", T_NONE, NULL, "Back-face culling winding",
-        "A fix of the picture: fog volumes. 0 = off, for troubleshooting only.",
-        BOOL_("1"), "XBOX_FIX_CULLWIND", SETTING_HIDDEN, NOP },
-    [S_FIX_OCCLUSION] = { "Graphics", "FixOcclusion", T_NONE, NULL, "Occlusion queries",
-        "A fix of the picture: lens flares. 0 = off, for troubleshooting only.",
-        BOOL_("1"), "XBOX_FIX_OCCLUSION", SETTING_HIDDEN, NOP },
-    [S_FIX_TEX_PASSTHROUGH] = { "Graphics", "FixTexturePassThrough", T_NONE, NULL, "Pass-through texture stages",
-        "A fix of the picture: board tops, terrain fog. 0 = off, for troubleshooting only.",
-        BOOL_("1"), "XBOX_FIX_TEXPASSTHRU", SETTING_HIDDEN, NOP },
-    [S_FIX_GAMMA] = { "Graphics", "FixGamma", T_NONE, NULL, "Gamma ramp",
-        "A fix of the picture: the title's gamma ramp. 0 = off, for troubleshooting only.",
-        BOOL_("1"), "XBOX_FIX_GAMMA", SETTING_HIDDEN, NOP },
-    [S_FIX_KICKWAIT] = { "Advanced", "FixKickWait", T_NONE, NULL, "No wait on the GPU flush",
-        "1 = the game does not busy-wait on the GPU write-combine flush (default); 0 = the original port's wait.",
-        BOOL_("1"), "XBOX_FIX_KICKWAIT", SETTING_HIDDEN, NOP },
-    [S_TC_GHOST_OPACITY] = { "Game", "TimeChallengeGhostOpacity", T_NONE, NULL, "Ghost opacity",
-        "How solid the Time Challenge ghost looks, in percent (10 to 90).",
-        SETTING_INT, NULL, 0, 10, 90, "45", "XBOX_TC_GHOST_ALPHA", SETTING_HIDDEN | SETTING_PC, NOP },
 };
 
 const SettingDef *settings_registry(void) { return k_reg; }
@@ -529,6 +504,7 @@ void settings_defaults(Settings *s)
     for (i = 0; i < SETTINGS_COUNT; i++) copy_value(s->v[i], k_reg[i].def);
     s->extra[0] = 0;
     s->ignored[0] = 0;
+    s->preset_lines = 0;
 }
 
 int settings_set(Settings *s, int id, const char *value)
@@ -686,7 +662,7 @@ static const struct { int id, rev; const char *was[SETTINGS_PRESET_COUNT]; } k_p
  * taken for a preset. */
 static const int k_since_013[] = {
     S_RENDER_SCALE, S_HD_HUD, S_SHADOW_SOFTNESS, S_SNOW_LOOK, S_LIGHTMAP_SMOOTH,
-    S_TC_GHOST, S_SMOOTH_SEAMS,
+    S_SMOOTH_SEAMS,
 };
 
 static int since_013(int id, int rev)
@@ -788,6 +764,23 @@ static int extras_key(const char *section, const char *key)
     return 0;
 }
 
+/* The hidden keys of 0.1.9 and earlier that turned a fix off, or that nothing
+ * read: gone, the fixes are always on. A file that still has one is read
+ * without a note, its line kept as it is; it changes nothing. */
+static int retired_key(const char *section, const char *key)
+{
+    static const struct { const char *section, *key; } k[] = {
+        { "Graphics", "FixCullWinding" }, { "Graphics", "FixOcclusion" },
+        { "Graphics", "FixTexturePassThrough" }, { "Graphics", "FixGamma" },
+        { "Advanced", "FixKickWait" }, { "Advanced", "SmoothMotion" },
+        { "Game", "TimeChallengeGhost" }, { "Game", "TimeChallengeGhostOpacity" },
+    };
+    int i;
+    for (i = 0; i < COUNT(k); i++)
+        if (ieq(section, k[i].section) && ieq(key, k[i].key)) return 1;
+    return 0;
+}
+
 int settings_parse(Settings *s, const char *text, size_t len, int *bad)
 {
     char section[64] = "", *buf, *p, *end;
@@ -866,9 +859,10 @@ int settings_parse(Settings *s, const char *text, size_t len, int *bad)
             }
             id = settings_find(section, k);
             if (id >= 0) seen[id] = 1;
+            if (id >= 0 && k_reg[id].preset[SETTINGS_PRESET_RECOMMENDED]) s->preset_lines++;
             if (id == S_HD_TEXTURES && ieq(v, "hud")) hd_hud_only = 1;
             if (id < 0) {                           /* another version's setting: kept */
-                if (!extras_key(section, k)) {      /* not one this build leaves out on purpose */
+                if (!extras_key(section, k) && !retired_key(section, k)) {   /* not one left out on purpose */
                     nbad++;
                     note_ignored(s, k[0] ? k : where);
                 }
@@ -1359,6 +1353,11 @@ void settings_platform_probe(SettingsPlatform *p, const char *root)
     if (!p->vendor[0]) read_first_line(dmi, "board_vendor", p->vendor, sizeof p->vendor);
     read_first_line(dmi, "product_name", p->product, sizeof p->product);
     if (!p->product[0]) read_first_line(dmi, "board_name", p->product, sizeof p->product);
+}
+
+int settings_first_start(const Settings *s, int load)
+{
+    return load == SETTINGS_LOAD_MISSING || (load == SETTINGS_LOAD_OK && s->preset_lines == 0);
 }
 
 int settings_first_start_preset(const SettingsPlatform *p, char *why, size_t why_sz)

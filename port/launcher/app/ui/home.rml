@@ -58,7 +58,7 @@
             <h3>{{disc_head}}</h3>
             <p>{{disc_text}}</p>
             <div class="path" data-if="disc_state == 'bad' &amp;&amp; disc_path != ''"><span class="pd">{{disc_dir}}</span><span class="pf">{{disc_file}}</span></div>
-            <div class="drop" id="drop" data-event-click="choose_disc"><b>{{disc_drop1}}</b><span>{{disc_drop2}}</span></div>
+            <div class="drop" id="drop" data-event-click="choose_disc"><b>{{asking == 'disc' ? 'Choosing…' : disc_drop1}}</b><span>{{disc_drop2}}</span></div>
             <ul data-if="disc_state == 'warn'">
                 <li><span class="bl"></span>Xbox disc image (.iso or .xiso), USA release</li>
                 <li><span class="bl"></span>Your saves stay in Documents\My Games\SSX Tricky</li>

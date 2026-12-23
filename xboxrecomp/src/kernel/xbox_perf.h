@@ -97,6 +97,10 @@ int    perf_zone_enter(int zone);       /* returns the previous zone */
 void   perf_zone_leave(int zone, int prev, double ms);
 void   perf_kernel(unsigned ordinal, double ms);   /* from the kernel dispatcher */
 void   perf_game_frame_end(int nticks);
+/* The tick about to run: when the title's timer produced it and read the pad
+ * (QPC ms, 0: unknown) and when it starts. The frame that shows it writes both
+ * (CSV row T, before its G). */
+void   perf_note_tick(double ref, double start);
 
 /* Pump */
 void   perf_add(int zone, double ms);

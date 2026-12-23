@@ -141,6 +141,12 @@ if(OT_BUILD_TESTS)
             target_link_options(ot_${t}_test PRIVATE -static -static-libgcc -static-libstdc++)
         endif()
     endforeach()
+    # one file window at a time (ot_file_ask.h), no window opened: ot_file_ask_test
+    add_executable(ot_file_ask_test ../tests/file_ask_test.cpp)
+    target_include_directories(ot_file_ask_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    if(MINGW)
+        target_link_options(ot_file_ask_test PRIVATE -static -static-libgcc -static-libstdc++)
+    endif()
     # the time played (ot_playtime.h), on real processes: ot_playtime_test <work folder>
     add_executable(ot_playtime_test ../tests/playtime_test.cpp ot_playtime.cpp ot_util.cpp)
     target_include_directories(ot_playtime_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

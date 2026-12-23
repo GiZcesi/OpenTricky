@@ -2,6 +2,44 @@
 
 All notable changes to OpenTricky. Versions follow [Semantic Versioning](https://semver.org/); `-unstable` marked the test releases before 0.1.4, the first stable one.
 
+## [0.1.10] — 2026-12-23
+
+A reset in an online Race puts you back where you last touched the course, and riders with a poor connection show close to where they really are. The HUD has the game's own lettering, sharp, and a trick's points fly as in the original game. New: Showoff rooms can play in teams, each rider or team there can have its own clock and you can race the ghost of a leaderboard run. *RECORDS* has five tabs and every player has a profile, and a new challenge starts every Monday. **This version is needed to play online**: 0.1.9 can no longer join.
+
+### Fixed
+- **Resets in an online Race**: a reset could put you far back, because only the ground you had ridden counted: after a missed landing, you went back to before the jump. It now puts you back near where you last touched the course, riding or sliding after a fall, and never ahead of it, except over a gap, as in the original game: a reset is no longer a shortcut.
+- **The points of a trick flying to the score** moved unevenly on wide screens, fast then slow (up to almost three times the original speed at 21:9). They now follow the original game's path at any screen shape, with any *Race HUD size*.
+- **A frame rate limit of 120, 144 or 240, with *VSync* off**: depending on the moment the game started, about a third of the frames came late, by up to one game step (about 17 ms). They now come at even intervals. With *VSync* on, the motion was already even on the screen.
+- **The game's maths**: a few calculations (square roots and reciprocals, minimum and maximum) are now made as the console's processor makes them, very small results included, the same on every PC. A run from an earlier version plays back with the maths it was made with, and keeps its place on the leaderboards.
+- **RECORDS**: a message about a run (a replay that couldn't be played, for instance) stayed on screen after you chose another run, track or mode.
+- **The results of a solo run** came after about 10 seconds of black screen. They now come after about 2, as soon as the run is saved.
+- **Steam Deck preset**: on a first start with a `settings.ini` that names none of the presets' settings, the preset is now applied, once.
+- **Workshop, *IMPORT***: pressing it several times on a controller opened several file windows, and a large picture held the launcher while it was read. There is now a single window, and the launcher keeps running meanwhile. The same goes for the search for your disc image.
+- **Online, a player with a poor connection**: when a player's game froze or their messages came late, the others could see their rider tens of metres from its real place, falling over and over or going through the snow. It now keeps riding, and stays much closer to where it really is: in our tests with messages 0.8 seconds late, the typical distance went from 25 metres to less than one.
+
+### New
+- **TEAMS**, in the settings of a Showoff room of 4 riders or more: two teams, or three with 6 riders. Every rider's score counts for their team, and a team with one rider fewer counts its best score twice. The teams' scores are shown during the run, the results are given by team, and the team podium comes after them. Races have no teams.
+- **CHECKPOINTS**, in the settings of a Showoff room: who gets the time of a checkpoint. *Your own*: each rider gets the time of the checkpoints they pass, as when riding alone; a rider out of time stops and watches, and the others ride on. *Your team's*, in a room with teams: one clock per team; the first rider of the team at a checkpoint gives its time to the whole team, the other teams get nothing from it, and at 0 the team stops together. *Everyone's*: one clock for the whole room, as in 0.1.9. When another rider adds time to your clock, you see it, with their name. A room starts with *Your own*; turning *TEAMS* on sets *Your team's*, and you can change it.
+- **FLAKES** has the same three choices: with *Your team's*, a snowflake taken by a teammate is gone for your team only. *Everyone's* is the new name of *Shared*. *Your own* is the default, with teams too.
+- **RACE GHOST**, in *RECORDS*: ride a Time Challenge or a Showoff run against a run of the leaderboards, shown as a ghost, with its tricks and its falls where the run had them. Its name and distance show over it, an arrow points to it when it is off screen, and for a moment at each checkpoint and every 500 m, the race clock shows your gap (the score does in a Showoff). It makes no sound. Its marker, its colour and its trail are in *Ghost*, in the account menu.
+- **RECORDS in five tabs**: *THIS WEEK* (below), *LATEST* (the newest bests, and who passed you), *TRACKS* (the first of every track, your place, and the gap to the rider to beat), *RIVALS* (you against the rider to beat on each track, the closest first) and *ONLINE* (every player's rider rank, points, medals and finals in online events).
+- **After a solo run**: who you just passed, and who is next.
+- **PROFILE**, yours and that of the players you meet: ranks, medals, places and best runs on the leaderboards.
+- **SHARE**, in your profile: a picture of it is copied, to paste where you like.
+- **THIS WEEK**, the first tab of *RECORDS*: a new challenge every Monday, on another track, *Showoff* and *Time Challenge* in turn. It has its own leaderboard, with the week's best runs to *WATCH*, and shows your place this week after a run. The first one, a Showoff on Garibaldi, is already open. The winner shows *WEEKLY WINNER* on their profile for the week after.
+- **SUPPORTER**: a mark on the profile of the players who support the project on Ko-fi.
+- **The replay's cameras when you watch a race**: *Triangle* (or *Y*) goes through them, then back to the race's own camera, as a spectator and after your own finish. The one you choose stays when you switch rider.
+
+### Changed
+- **The online pages have a new look**, with the lettering of the game for the titles, the scores and the times: the home page, the Workshop, *RECORDS*, *PROFILE*, the room, the track vote, the results and the podium.
+- **WORKSHOP**: the rider you dress stands in the middle, with the one before and the one after on each side; go from one to the next with *LB* / *RB* (hold to go faster) or a click. The pictures of the outfits are twice as high, the camera moves closer to the part you are trying, and *CUSTOM* shows your designs worn by the rider.
+- **The riders' ranks** are written in their own colour everywhere, and a new rank has its moment: the bar fills up, then the new name lights up.
+- **GET READY**, before each race of an event, shows the sky of the track.
+- **No more REMATCH vote at the end of an event**: after the results, the podium shows, then everyone is back on the room's starting line together. *BACK TO ROOM* takes you there sooner.
+- **HUD texts** use the game's own lettering, redrawn sharp at any resolution, with its shadow, when *HD HUD* is on: in the race, after the finish and in the game's menus; the *Original Xbox* preset keeps the original letters. In every preset, the trick names are a tenth smaller, so that their lines no longer touch.
+- ***Skip launcher next time*** is now called *Skip launcher*. Nothing else changes.
+- **A run that isn't on the leaderboard** says why: *Over the 8:20 limit · not posted*, or *Not counted · run from an older version*.
+
 ## [0.1.9] — 2026-12-19
 
 The other riders' Uber tricks are the right ones, a Showoff's snowflakes no longer vanish without anyone having them, legs no longer vanish behind the start gate's glass and any controller the launcher reads works in the game. New: the host has a *START* button, you can watch the runs of the leaderboards and the Workshop has normal maps and gloss for your designs. **This version is needed to play online**: 0.1.8 can no longer join. The offline game's races play out exactly as in 0.1.8; the start gate's glass and the controllers are fixed there too.
@@ -215,7 +253,7 @@ The first stable release: everything since 0.1.3, with evenly paced frames, an H
 - **Texture filtering** is *16x* in *Recommended* and *Steam Deck*.
 - **Launcher**: shorter help and the same clear focus ring on every control; every connected controller works in the launcher, not only the first one; *Find my disc image* (click the disc label or the drop area to pick from the SSX Tricky (USA) disc images found on this computer); the window's shape stays between 16:10 and 2:1 when you resize it (at least 960×600); *PLAY* says when the game is already running or when Windows won't start it; dropping a file that isn't a disc image shows a message; the launcher goes through all ten track themes before repeating one.
 - **Updates**: a *Check now* button; *Cancel* stops the download and changes nothing. An update or a restore cut short is put right at the next start: finished if every file was already in place; otherwise undone, so the version you were using comes back as it was.
-- **About and licences**: *About OpenTricky* now credits SSX Tricky PC, xboxrecomp, xemu, SSX-Library, SMAA and the HUD art; `THIRD-PARTY-LICENSES.txt` also includes the licences of the game's third-party code, not only the launcher's.
+- **About and licences**: *About OpenTricky* now credits xboxrecomp, xemu, SSX-Library, SMAA and the HUD art; `THIRD-PARTY-LICENSES.txt` also includes the licences of the game's third-party code, not only the launcher's.
 - **Launcher look**: clear status labels for your disc image and for updates, sharper buttons and panels on every screen.
 
 ### New
@@ -402,7 +440,7 @@ See also [Known issues](README.md#known-issues) in the README.
 
 ## [0.1.0-unstable] — 2026-10-04
 
-First public release of OpenTricky, which continues [SSX Tricky PC](https://github.com/MatiasRiveraC/SSX-Tricky-PC) v0.2.0.
+First public release of OpenTricky.
 
 ### Closer to the Xbox
 - Fog and mist banks over the courses are drawn again. Their faces were being culled the wrong way round.

@@ -72,7 +72,9 @@ void InlineLevelBox::SetHeightAndVerticalAlignment(float _height_above_baseline,
 		self_baseline_offset = -depth_below_baseline;
 		break;
 	case VerticalAlign::Middle:
-		parent_baseline_offset = -0.5f * parent->GetFontMetrics().x_height;
+		// OpenTricky: the middle of the parent's capitals. CSS takes the middle of its x-height, 1 to 3 px lower at the
+		// launcher's sizes: a chip, a key or a dot sat under the word beside it.
+		parent_baseline_offset = -0.5f * parent->GetFontMetrics().cap_height;
 		self_baseline_offset = 0.5f * (height_above_baseline - depth_below_baseline);
 		break;
 	case VerticalAlign::Top:

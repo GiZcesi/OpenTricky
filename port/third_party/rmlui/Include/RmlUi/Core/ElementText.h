@@ -58,6 +58,13 @@ public:
 	// Returns the current list of lines.
 	const LineList& GetLines() const { return lines; }
 
+	// OpenTricky: whole pixels this text is drawn lower than its layout puts it (words of several sizes set on one line).
+	void SetLineShift(int pixels) { line_shift = pixels; }
+	int GetLineShift() const { return line_shift; }
+	// OpenTricky: whole pixels this text is drawn further right (a slanted figure whose drawing, not its box, is in the middle).
+	void SetInkShift(int pixels) { ink_shift = pixels; }
+	int GetInkShift() const { return ink_shift; }
+
 protected:
 	void OnRender() override;
 
@@ -77,6 +84,8 @@ private:
 	String text;
 
 	LineList lines;
+	int line_shift = 0;
+	int ink_shift = 0;
 
 	struct TexturedGeometry {
 		Geometry geometry;

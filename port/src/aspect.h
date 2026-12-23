@@ -105,8 +105,7 @@ int  aspect_last_perspective(float out[4]);   /* not aspect_last_projection (spe
  * test runs with no variable: the one line to change to switch the default. */
 enum { ASPECT_MENUS_169, ASPECT_MENUS_43, ASPECT_MENUS_COUNT };
 #define ASPECT_MENUS_DEFAULT ASPECT_MENUS_43     /* 16:9 for the Xbox menus */
-const char *aspect_menus_name(int mode);    /* "16:9", "4:3" (.ini values) */
-int  aspect_menus_parse(const char *s, int fallback);
+int  aspect_menus_parse(const char *s, int fallback);   /* "16:9", "4:3" (.ini values) */
 /* XBOX_WIDE_MENUS when it names one, else `chosen`; call before aspect_init. */
 void aspect_set_menus(int chosen);
 

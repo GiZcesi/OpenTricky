@@ -12,6 +12,9 @@
 #include "hud_anchor.h"
 #include "aspect.h"
 #include "frame_clock.h"
+#include "grid_phase.h"
+static inline int cam_cut_known(void) { return 0; }
+#include "../../xboxrecomp/src/kernel/xbox_logstats.h"
 #include "../../xboxrecomp/src/kernel/xbox_perf.h"
 
 void sub_000B2750(void);    /* XBoxExecutionMan_WaitForFrameEvent (thiscall, ret) */
@@ -62,6 +65,9 @@ static struct {
      * the release of the frame wait and taken by that render. */
     double   frame_t, render_slot;
     int      slot_due;
+    int      phase;                 /* the grid leaves the ticks their room (grid_phase.h) */
+    double   tick_at;               /* when the tick just released came; 0 = unknown */
+    gp_state gp;
     unsigned dump_from;             /* XBOX_D3D_DUMP_FROM (duplicate log, T4) */
     /* The limit follows the display ("Match screen", or a limit lowered to it
      * under VSync / Adaptive): see match_fps. */
@@ -873,9 +879,11 @@ static int view_lerp(const float *a, const float *b, float t, float *o)
  * (block position) differs from the step of the tick before by more than
  * CAM_CUT_ACCEL was cut by the game at tick N and is shown at N, as with a
  * teleport. The tick after a cut is not compared (its step follows the new
- * shot, not the old one). */
+ * shot, not the old one). A cut the game itself made and told of
+ * (cam_cut_known) is known, not measured: two cameras may be close. */
 static void cam_cut_update(void)
 {
+    const int cut = cam_cut_known();
     uint32_t k;
     for (k = 0; k < NV_MAX; k++) I.cam_cut[k] = 0;
     for (k = 0; k < I.cur.n && k < NV_MAX; k++) {
@@ -884,6 +892,7 @@ static void cam_cut_update(void)
         float d[3];
         int i;
         if (p->kind != SP_VIEW) break;
+        if (cut) { I.cam_cut[k] = 1; I.cam_step_ok[k] = 0; continue; }
         if (I.prev.eye != I.cur.eye) { I.cam_step_ok[k] = 0; continue; }   /* view_lerp's cut: the eye changed source */
         for (i = 0; i < 3; i++) d[i] = y[i] - x[i];
         if (!(dist3(x, y) < TELEPORT)) { I.cam_step_ok[k] = 0; continue; }   /* view_lerp's cut */
@@ -2320,6 +2329,22 @@ static double sample_time(double now)
     return now;
 }
 
+/* The tick that just ran, its image due at `slot`, over at `t`: noted for the
+ * grid's place (grid_phase.h). Only while an image shows as soon as it is
+ * ready: one that waits for a refresh is not late on screen by its start. */
+static void phase_tick(double slot, double t)
+{
+    double at = s.tick_at;
+    s.tick_at = 0.0;
+    if (s.phase != 2 && !d3d8_sync_immediate()) { s.gp.n = 0; s.gp.left = 0.0; return; }
+    if (at <= 0.0 || s.avg_render <= 0.0) return;
+    if (gp_tick(&s.gp, s.period_ms, at - (slot - s.period_ms), t - s.last_tick_ret, s.avg_render) && xbox_log_stats()) {
+        fprintf(stderr, "[FPSCAP] render grid: %.2f ms later, by small steps, for the ticks' images (late by %.2f ms on average, "
+                "%.2f expected)\n", s.gp.left, s.gp.before, s.gp.after);
+        fflush(stderr);
+    }
+}
+
 /* The tick's render on its slot. The frame wait releases the tick as soon as
  * its event is seen and gives its render the slot that follows (grid_wait);
  * the tick runs, then its render waits here for that slot. Every render, the
@@ -2334,6 +2359,7 @@ static void render_slot_wait(void)
     s.slot_due = 0;
     w = s.render_slot;
     t = now_ms();
+    if (s.phase) phase_tick(w, t);
     if (w > t && w - t <= s.period_ms + 1.0) {
         if (g_perf_on) {
             int prev = perf_zone_enter(PZ_FWAIT);
@@ -2431,7 +2457,11 @@ static void hook_7CBD0(void)
 /* Slots more than half a period behind are dropped; the phase is kept. */
 static void grid_catch_up(double t)
 {
-    if (s.next_render <= 0.0 || t - s.next_render > 10.0 * TICK_MS) { s.next_render = t; return; }   /* start, pause, load */
+    if (s.next_render <= 0.0 || t - s.next_render > 10.0 * TICK_MS) {   /* the start, a long stall (a load) */
+        s.next_render = t;
+        if (s.phase) gp_reset(&s.gp);
+        return;
+    }
     while (t - s.next_render > 0.5 * s.period_ms) s.next_render += s.period_ms;
 }
 
@@ -2511,11 +2541,12 @@ static void grid_wait(uint32_t app, uint32_t handle)
         }
         s.frame_t = 0.0;
         s.next_render = slot + s.period_ms;
+        if (s.phase) s.next_render += gp_step(&s.gp);
         report(0);
     }
     /* The tick at once; its render on the next slot (render_slot_wait).
-     * Loads, videos, frame skip (no extra render there): its render at
-     * once too, as the original. */
+     * A pause, loads, videos, frame skip (no extra render there): its
+     * render at once too, as the original. */
     t = now_ms();
     grid_catch_up(t);
     slot = s.next_render;
@@ -2523,8 +2554,16 @@ static void grid_wait(uint32_t app, uint32_t handle)
         s.render_slot = slot;
         s.slot_due = 1;
         s.next_render = slot + s.period_ms;
+        if (s.phase) {
+            /* when the game's timer produced it: the wait sees it only once
+             * the image in progress is done, up to a whole render later */
+            s.tick_at = frame_clock_tick_ref();
+            if (s.tick_at <= 0.0 && fresh) s.tick_at = sig;
+            gp_clock(&s.gp, frame_clock_laid());        /* the ticks come elsewhere among the slots */
+            s.next_render += gp_step(&s.gp);
+        }
     } else {
-        s.next_render = (slot > t ? slot : t) + s.period_ms;
+        s.next_render = gp_restart(&s.gp, slot, t, s.period_ms);
     }
     s.tick_fresh = fresh;
     s.last_tick_sig = fresh ? sig : now_ms();
@@ -2790,6 +2829,7 @@ static void hook_AD4A0(void)
             cam_cut_update();
             rider_cut_update();
         } else {
+            cam_cut_known();
             cam_cut_reset();
         }
         fx_post(I.ok);
@@ -2975,6 +3015,7 @@ void fps_cap_init(void)
     e = getenv("XBOX_FPS_CAP_GRID"); s.grid = cap > 60 && !(e && e[0] == '0');   /* default 1; no limit: no grid */
     if (cap > 60) fprintf(stderr, "[FPSCAP] XBOX_FPS_CAP_GRID=%d (%s)\n", s.grid,
                           s.grid ? "continuous render grid, tick on its slot" : "grid restarted at every tick");
+    s.phase = s.grid;                   /* the render grid leaves the ticks their room */
     e = getenv("XBOX_FIX_HUD_RATE"); s_fix_hud = !(e && e[0] == '0');  /* default 1 */
     fprintf(stderr, "[FPSCAP] XBOX_FIX_HUD_RATE=%d (overlay animations at tick rate, no extra frame while paused)\n", s_fix_hud);
     e = getenv("XBOX_D3D_DUMP_FROM"); s.dump_from = (e && getenv("XBOX_D3D_DUMP")) ? (unsigned)atoi(e) : 0;

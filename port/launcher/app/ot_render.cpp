@@ -316,3 +316,30 @@ bool ot_draw_chamfer(OtPixels &out)
         }
     return true;
 }
+
+/* The dialogs' frame: the chamfer filled, its edge 8 texels (2 dp) wide inside the shape, along the cuts too. */
+bool ot_draw_chamfer_edge(uint32_t fill, uint32_t edge, OtPixels &out)
+{
+    const int n = 192, c = 64, w = 8;
+    out.w = out.h = n;
+    out.rgba.assign((size_t)n * n * 4, 0);
+    auto ch = [](uint32_t v, int i) { return (float)((v >> (24 - 8 * i)) & 255); };
+    for (int y = 0; y < n; y++)
+        for (int x = 0; x < n; x++) {
+            int in = 0, on = 0;
+            for (int sy = 0; sy < 4; sy++)
+                for (int sx = 0; sx < 4; sx++) {
+                    float px = x + (sx + 0.5f) / 4, py = y + (sy + 0.5f) / 4;
+                    float cut = std::min(py - px, px - py) + (float)(n - c);   /* the nearer of the two cuts, times the root of 2 */
+                    float d = std::min(std::min(std::min(px, py), std::min(n - px, n - py)), cut * 0.70710678f);
+                    in += d >= 0 ? 1 : 0;
+                    on += d >= 0 && d < w ? 1 : 0;
+                }
+            if (!in) continue;
+            float ae = on * ch(edge, 3), af = (in - on) * ch(fill, 3), a = ae + af;
+            unsigned char *o = &out.rgba[((size_t)y * n + x) * 4];
+            for (int i = 0; i < 3; i++) o[i] = (unsigned char)(a > 0 ? (ae * ch(edge, i) + af * ch(fill, i)) / a + 0.5f : 0);
+            o[3] = (unsigned char)(a / 16 + 0.5f);
+        }
+    return true;
+}

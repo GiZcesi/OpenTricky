@@ -12,6 +12,7 @@ struct FontMetrics {
 	float line_spacing;        // Font-specified distance between two consecutive baselines [px].
 
 	float x_height;            // Height of the lowercase 'x' character [px].
+	float cap_height;          // OpenTricky: height of the uppercase 'H' character [px].
 
 	float underline_position;  // Position of the underline relative to the baseline [px, positive below baseline].
 	float underline_thickness; // Width of underline [px].

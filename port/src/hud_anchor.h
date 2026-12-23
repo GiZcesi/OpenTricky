@@ -152,6 +152,7 @@ int  hud_anchor_size_parse(const char *s, int fallback);   /* "85" -> index */
  * launcher's), which XBOX_HUD_SHAPE / XBOX_HUD_SIZE override. Call before
  * pass_tags_init. */
 void hud_anchor_set(double shape, int mode, int size);
+#define g_hud_elements_on 0
 /* Tags for the record whose object is obj in the list of view (the view
  * RenderFrame is drawing): x tag returned, y tag in *tag_y ; 0 if it is not
  * part of the race HUD or keeps the stretch. Called by pass_tags (H2), and
@@ -164,9 +165,15 @@ uint32_t hud_anchor_frame(void);
 int hud_anchor_image_wide(void);
 /* At each H1, with the HD HUD: the image's HD gate bits (HUD_HDGATE_*). */
 uint32_t hud_anchor_hd_gate(void);
-/* The block of 0xC44E0 that draws the Tricky gauge starts (1) / ends (0):
- * called by the generated code (port/tools/fork/fix_hudgauge.py). */
-void hud_anchor_gauge(int begin);
+/* A block of the HUD's code that draws one thing starts / ends: the Tricky
+ * gauge (gauge = 1), a message of the tricks' counter (label: the address
+ * of its entry, 0: none). Called by the generated code
+ * (port/tools/fork/fix_huditems.py). */
+void hud_anchor_item(int gauge, uint32_t label);
+void hud_anchor_item_end(void);
+/* The race overlay starts (1) / ends (0) writing the tricks' names (sub_000CF010): written a little smaller than the title
+ * writes them. Called by the generated code (port/tools/fork/fix_namesscale.py). */
+void hud_anchor_names(int on);
 /* The riders' last answer from the game's gameplay gate 0xAB170: the last
  * tick left the race frozen (pause, blocking overlay). Game thread. */
 int hud_anchor_tick_frozen(void);

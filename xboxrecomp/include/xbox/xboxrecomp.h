@@ -30,7 +30,7 @@
  *   recomp_func_t recomp_lookup_manual(uint32_t xbox_va);
  *
  * Your recompiler output generates these dispatch tables.
- * See templates/runtime/recomp_types.h for the register model and macros.
+ * See port/src/recomp/recomp_types.h for the register model and macros.
  *
  * Global state (defined in xbox_memory_layout.c):
  *   extern ptrdiff_t g_xbox_mem_offset;  // Native-to-Xbox VA offset

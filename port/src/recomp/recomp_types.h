@@ -10,7 +10,7 @@
  *
  * Memory model:
  *   Xbox data sections are mapped to their original VAs via
- *   CreateFileMapping + MapViewOfFileEx (see xbox_memory.h).
+ *   CreateFileMapping + MapViewOfFileEx (see xbox_memory_layout.h).
  *   Recompiled code accesses globals via pointer casts, e.g.:
  *     *(uint32_t*)0x003B2360
  *
@@ -53,6 +53,7 @@
 #include <math.h>   /* x87 transcendentals: the lifter's
                       * fcos/fsin/fpatan/fyl2x/fscale sites translate
                       * into the C library's equivalents. */
+#include <emmintrin.h>   /* XMM_BINOP_FTZ */
 
 /* MSVC's __forceinline -> gcc/clang equivalent on POSIX. */
 #if !defined(_MSC_VER) && !defined(__forceinline)
@@ -760,9 +761,123 @@ extern __thread uint64_t g_mm[8];
  */
 #define XMM_BINOP(d, s, op)     do { recomp_xmm_t _s_ = (s); int _i_;          for (_i_ = 0; _i_ < 4; _i_++) (d).l[_i_] op _s_.l[_i_]; } while (0)
 
-#define XMM_MINPS(d, s)     do { recomp_xmm_t _s_ = (s); int _i_;          for (_i_ = 0; _i_ < 4; _i_++) if (_s_.l[_i_] < (d).l[_i_]) (d).l[_i_] = _s_.l[_i_]; } while (0)
+/*
+ * Flush-to-zero, where a reciprocal square root is taken.
+ *
+ * The title loads MXCSR with 0x9F80 (at 0x104892, on its main thread): from then on the Xbox's
+ * addps / subps / mulps / divps write a zero, of the result's sign, where the result is smaller than
+ * the smallest normal float (2^-126). The title counts on it: its test "length squared == 0" catches
+ * the vectors whose length squared would be a denormal, for which rsqrtps answers an infinity.
+ *
+ * The rule. A function in which a rsqrtps (or rsqrtss) takes a value computed there, by one of its own
+ * SSE operations, follows the mode in all its packed operations: the lifter finds these functions from
+ * their instructions (sse_ftz.py, no list) and writes XMM_BINOP_FTZ for XMM_BINOP. Theirs are then the
+ * CPU's bits, NaNs included: of two NaNs the CPU returns the first operand's, so the order is kept.
+ *
+ * On purpose, everything else stays as it was (0.1.9): the packed and scalar operations of all the
+ * other functions keep a denormal result where the Xbox writes a zero. Looking at every operation cost
+ * 5 % of the frame rate, the matrix products above all. rcpps needs nothing: it answers the same infinity
+ * to a denormal and to a zero.
+ *
+ * The PC's own MXCSR cannot carry the mode: the translated x87 code runs on the same SSE unit and must
+ * keep its denormals. Each result is looked at instead, which costs a branch almost never taken; the
+ * cold function (recomp_sse_ftz.c) decides the rest, by the MXCSR the thread loaded (recomp_ldmxcsr) and
+ * by the maths in use (SSE_XBOX_BITS below: the older maths keep their denormals). Denormal operands are
+ * read as they are: a Pentium III has no denormals-are-zero mode.
+ */
+extern __thread int g_sse_ftz;          /* bit 15 of the MXCSR this thread loaded */
+void   recomp_ldmxcsr(uint32_t mxcsr);
+__m128 recomp_ps_underflow(__m128 r, __m128 a, __m128 b, char op) __attribute__((noinline, cold));
 
-#define XMM_MAXPS(d, s)     do { recomp_xmm_t _s_ = (s); int _i_;          for (_i_ = 0; _i_ < 4; _i_++) if (_s_.l[_i_] > (d).l[_i_]) (d).l[_i_] = _s_.l[_i_]; } while (0)
+/* a op b, in this order: the compiler is free to swap the two sides of a sum or of a product. */
+static inline __m128 recomp_ps_op(__m128 a, __m128 b, char op)
+{
+    if (op == '+')      __asm__("addps %1, %0" : "+x"(a) : "x"(b));
+    else if (op == '*') __asm__("mulps %1, %0" : "+x"(a) : "x"(b));
+    else if (op == '-') a = _mm_sub_ps(a, b);
+    else                a = _mm_div_ps(a, b);
+    return a;
+}
+
+/* Is there a lane with 0 < |r| <= 2^-126? (2^-126 itself may be a smaller result rounded up.)
+ * On integers: 0x80000001 - 2r is above 0x7F000000 for those only; a zero of either sign gives a
+ * negative number. */
+static inline int recomp_ps_tiny(__m128 r)
+{
+    __m128i i = _mm_castps_si128(r), k = _mm_set1_epi32((int)0x80000001u);
+    k = _mm_cmpgt_epi32(_mm_sub_epi32(_mm_sub_epi32(k, i), i), _mm_set1_epi32(0x7F000000));
+    return _mm_movemask_ps(_mm_castsi128_ps(k));
+}
+
+#define XMM_BINOP_FTZ(d, s, op) do { \
+    __m128 _b_ = _mm_loadu_ps((s).l), _a_ = _mm_loadu_ps((d).l), _r_ = recomp_ps_op(_a_, _b_, #op[0]); \
+    if (__builtin_expect(recomp_ps_tiny(_r_), 0)) _r_ = recomp_ps_underflow(_r_, _a_, _b_, #op[0]); \
+    _mm_storeu_ps((d).l, _r_); \
+} while (0)
+
+/*
+ * The Xbox CPU's bits: rcpss / rcpps / rsqrtss / rsqrtps and minps / maxps.
+ *  - rcp and rsqrt: the CPU reads a table (the reciprocal, or reciprocal square root, of the
+ *    middle of the input's interval, 12 bits; the game then refines it by a Newton step).
+ *    recomp_sse_approx.c holds the tables (xboxrecomp/tools/recomp/sse_approx.py): integer
+ *    operations only, so the same bits on any PC, Intel or AMD. Checked against an Intel CPU on
+ *    all 2^32 inputs. Zero and denormal give an infinity of their sign, a NaN is quieted, a tiny
+ *    reciprocal is flushed to zero, rsqrt of a negative is the default NaN.
+ *  - minps / maxps: d = d < s ? d : s and d = d > s ? d : s, lane by lane: on equality
+ *    (+0 / -0) and with a NaN, the CPU writes the source.
+ *  - the flush-to-zero mode, where XMM_BINOP_FTZ is used.
+ * g_sse_xbox_bits = 1 (the default) does this. 0 is the port's older maths (exact 1/x and
+ * 1/sqrt(x), the destination kept on equality or NaN, no flush-to-zero), kept for the runs recorded before
+ * (by their replay file's version, 3) so that they still play back to the bit. A thread can set its
+ * own (g_sse_xbox_bits_here >= 0: the ghost's update); -1 = the process's.
+ */
+extern int g_sse_xbox_bits;
+extern __thread int g_sse_xbox_bits_here;
+extern const uint16_t recomp_rcp_tab[2048], recomp_rsqrt_tab[2048];
+#define SSE_XBOX_BITS()     (g_sse_xbox_bits_here < 0 ? g_sse_xbox_bits : g_sse_xbox_bits_here)
+
+static inline uint32_t recomp_rcp_bits(uint32_t x)
+{
+    uint32_t s = x & 0x80000000u, e = (x >> 23) & 0xFFu, m = x & 0x7FFFFFu;
+    if (e == 0) return s | 0x7F800000u;                 /* zero, denormal: infinity */
+    if (e == 0xFFu) return m ? (x | 0x00400000u) : s;   /* NaN quieted; infinity: zero */
+    if (e >= 253u) return s;                            /* tiny result: zero */
+    return s | (253u - e) << 23 | (uint32_t)recomp_rcp_tab[m >> 12] << 11;
+}
+
+static inline uint32_t recomp_rsqrt_bits(uint32_t x)
+{
+    uint32_t s = x & 0x80000000u, e = (x >> 23) & 0xFFu, m = x & 0x7FFFFFu;
+    if (e == 0) return s | 0x7F800000u;                 /* zero, denormal: infinity of its sign */
+    if (e == 0xFFu && m) return x | 0x00400000u;        /* NaN quieted */
+    if (s) return 0xFFC00000u;                          /* negative: the default NaN */
+    if (e == 0xFFu) return 0;                           /* +infinity: +0 */
+    return ((380u - e) >> 1) << 23 | (uint32_t)recomp_rsqrt_tab[(e & 1u) << 10 | m >> 13] << 11;
+}
+
+static inline float recomp_rcpss(float x)
+{
+    uint32_t u;
+    if (!SSE_XBOX_BITS()) return 1.0f / x;
+    memcpy(&u, &x, 4); u = recomp_rcp_bits(u); memcpy(&x, &u, 4);
+    return x;
+}
+
+static inline float recomp_rsqrtss(float x)
+{
+    uint32_t u;
+    if (!SSE_XBOX_BITS()) return 1.0f / sqrtf(x);
+    memcpy(&u, &x, 4); u = recomp_rsqrt_bits(u); memcpy(&x, &u, 4);
+    return x;
+}
+
+#define XMM_RCPPS(d, s)     do { recomp_xmm_t _s_ = (s); int _i_;          if (SSE_XBOX_BITS()) for (_i_ = 0; _i_ < 4; _i_++) (d).u[_i_] = recomp_rcp_bits(_s_.u[_i_]);          else for (_i_ = 0; _i_ < 4; _i_++) (d).l[_i_] = 1.0f / _s_.l[_i_]; } while (0)
+
+#define XMM_RSQRTPS(d, s)     do { recomp_xmm_t _s_ = (s); int _i_;          if (SSE_XBOX_BITS()) for (_i_ = 0; _i_ < 4; _i_++) (d).u[_i_] = recomp_rsqrt_bits(_s_.u[_i_]);          else for (_i_ = 0; _i_ < 4; _i_++) (d).l[_i_] = 1.0f / sqrtf(_s_.l[_i_]); } while (0)
+
+#define XMM_MINPS(d, s)     do { recomp_xmm_t _s_ = (s); int _i_;          if (SSE_XBOX_BITS()) { for (_i_ = 0; _i_ < 4; _i_++) if (!((d).l[_i_] < _s_.l[_i_])) (d).u[_i_] = _s_.u[_i_]; }          else for (_i_ = 0; _i_ < 4; _i_++) if (_s_.l[_i_] < (d).l[_i_]) (d).l[_i_] = _s_.l[_i_]; } while (0)
+
+#define XMM_MAXPS(d, s)     do { recomp_xmm_t _s_ = (s); int _i_;          if (SSE_XBOX_BITS()) { for (_i_ = 0; _i_ < 4; _i_++) if (!((d).l[_i_] > _s_.l[_i_])) (d).u[_i_] = _s_.u[_i_]; }          else for (_i_ = 0; _i_ < 4; _i_++) if (_s_.l[_i_] > (d).l[_i_]) (d).l[_i_] = _s_.l[_i_]; } while (0)
 
 /* Packed compares write an all-ones or all-zero mask per lane. */
 #define XMM_CMPPS(d, s, cmp)     do { recomp_xmm_t _s_ = (s), _d_ = (d); int _i_;          for (_i_ = 0; _i_ < 4; _i_++)              (d).u[_i_] = (_d_.l[_i_] cmp _s_.l[_i_]) ? 0xFFFFFFFFu : 0u; } while (0)

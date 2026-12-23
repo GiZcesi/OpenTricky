@@ -173,7 +173,7 @@ static void hook_105CE0(void)
         refl = 1;
 
     s_st.frame++;
-    frame_tag = (g_hud_anchor_on || g_box_on || g_race2d_on || g_panel_on) ? hud_anchor_frame() : 0;   /* HUD tags recomputed per frame */
+    frame_tag = (g_hud_anchor_on || g_box_on || g_race2d_on || g_panel_on || g_hud_elements_on) ? hud_anchor_frame() : 0;   /* HUD tags recomputed per frame */
     hd_tag = s_hd_gate ? (HUD_TAG_MAGIC_HDGATE << 16) | hud_anchor_hd_gate() : 0;   /* this image's HD HUD gate */
     s_st.event = 0;
     s_st.in_frame = 1;
@@ -275,7 +275,7 @@ static void pt_note_record(uint32_t gfx, uint32_t blk)
     /* Race HUD element -> its two tags (x anchor, y anchor) before its
      * draws; the next record outside the HUD sets the tag back to
      * "none". */
-    if ((g_hud_anchor_on || g_box_on || g_race2d_on || g_panel_on) && ortho) {
+    if ((g_hud_anchor_on || g_box_on || g_race2d_on || g_panel_on || g_hud_elements_on) && ortho) {
         uint32_t ty, t = hud_anchor_tag(MEM32(rec), v, &ty);
         if (t != s_st.hud_tag || (t && ty != s_st.hud_tag_y)) {
             memset(&ev, 0, sizeof ev);
@@ -742,7 +742,7 @@ void pass_tags_init(void)
         if (d3d8_temporal_wanted()) split = 1;
     }
     /* And the HD HUD: its fonts and atlases follow each image's gate marker
-     * (hud_anchor_hd_gate; none of it in the pause). */
+     * (hud_anchor_hd_gate). */
     if (hdtex_configured()) split = s_hd_gate = 1;
     if (!split && (!e || !*e || !strcmp(e, "0") || !strcmp(e, "off"))) {
         g_pass_tags_mode = PASS_TAGS_OFF;

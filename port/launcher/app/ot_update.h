@@ -88,7 +88,6 @@ struct OtUpdateResult {
 /* Blocking: run it in a thread. */
 OtUpdateResult ot_update_check(const OtUpdateRequest &req);
 /* The skipped version, kept in the cache file (the rest of it unchanged). */
-std::string ot_update_read_skip(const std::string &cache_file);
 bool ot_update_write_skip(const std::string &cache_file, const std::string &version);
 
 #endif /* OT_UPDATE_H */

@@ -855,10 +855,6 @@ static void bridge_MmAllocateContiguousMemoryEx(void)
 /* Mirrors XBOX_FAKE_KERNEL_HEADER_VA for recomp_types.h's
  * xbox_resolve_uncached_alias, which cannot include the layout header.
  *
- * It lives here rather than in xbox_memory_layout.c on purpose: that file is
- * swapped wholesale by tools/audit/layout_snap.py, so a definition there is
- * reverted every time a layout snapshot is restored.
- *
  * A variable, not a literal: it *was* a literal 0x00741000 inside
  * recomp_types.h, and when the kernel data area moved for the 64 MB layout
  * work the literal stayed behind and pointed into the title's arena. Every

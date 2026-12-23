@@ -1,14 +1,14 @@
 <!-- launcher
-version: 0.1.9
-title: Fixes and replays
-card: alaska
-fixes: World Circuit: qualify and you race the next heat, READY or not
-fixes: Other riders' Uber tricks look right
-fixes: Any controller the launcher reads works in the game
-new: Records: watch the best runs, played back by your game
-new: Workshop: normal maps and gloss for your designs
-new: Showoff boards start again: old resets gave extra time
-new: Needed to play online: 0.1.8 can no longer join
+version: 0.1.10
+title: Teams and Records
+card: garibaldi
+fixes: Race resets: back where you last touched the course
+fixes: Online: laggy riders now show close to where they are
+new: Showoff rooms: TEAMS, and a clock for each rider or team
+new: THIS WEEK: a new challenge every Monday, one open now
+new: RACE GHOST: ride against a run of the leaderboards
+new: RECORDS in five tabs, and a PROFILE for every player
+new: Needed to play online: 0.1.9 can no longer join
 -->
 This file is the "What's new" block of the installed version, built into
 OpenTricky.exe (the launcher shows it without a network). The release zip

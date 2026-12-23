@@ -1,6 +1,7 @@
 /* HD texture replacement -- see nv2a_hdtex.h.
  *
- * Runs on the pump thread only (texture uploads), so no locking. Memory: the
+ * Set up as the game starts (hdtex_on), then on the pump thread only (texture
+ * uploads), so no locking. Memory: the
  * decoded file lives only while its texture is built; the texture itself is
  * immutable and keeps no system-memory copy (d3d8_CreateTextureFromLevels).
  * The texture cache in nv2a_pgraph_d3d11.c bounds the GPU memory. */
@@ -13,6 +14,7 @@
 #include <string.h>
 
 #include "nv2a_hdtex.h"
+#include "nv2a_hudfont.h"
 
 #define BCDEC_IMPLEMENTATION
 #define BCDEC_STATIC
@@ -30,6 +32,7 @@ typedef struct {
     uint8_t  font;              /* a font rebuilt glyph by glyph (glyph lines) */
     uint8_t  soft;              /* a font: edge softening (fontsoft line), in passes at x2 */
     uint8_t  shipped;           /* a file of the HD HUD the game ships (g_hud_dir, below) */
+    uint8_t  drawn;             /* a font of the HD HUD, drawn from its letters' outlines: HUDFONT_* (nv2a_hudfont.h) */
     const char *file;
 } HdEnt;
 
@@ -253,7 +256,7 @@ static void parse_index(char *text)
         e.hud = strcmp(cat, "hud") == 0;
         e.font = strcmp(cat, "font") == 0;
         e.soft = 0;
-        e.shipped = 0;
+        e.shipped = e.drawn = 0;
         if (!g_pack) continue;
         if (e.menu && !g_menus) continue;
         if ((e.hud || e.font) && (!g_hud || g_hud_dir[0])) continue;   /* the shipped HUD has them */
@@ -304,23 +307,23 @@ static int find_pack_dir(const char *given)
 
 /* ── The shipped HD HUD ────────────────────────────────────────────────
  * The game ships an HD race HUD (the atlases map1 and map4 of hudgame.xsh /
- * hudtrick.xsh, the fonts title.ffn and menu.ffn) in a folder beside its
- * executable, hd-hud (XBOX_HD_HUD=1, or another folder): at x2, colours as
- * they are (no factor), 32-bit BGRA without compression. A font's file holds
- * its letters in the game's own layout (the index's glyph lines place them),
- * white, alpha = coverage. It is used with or without a pack; with a pack
- * too, the pack's own HUD files are not read. Each file is checked against
- * its FNV-1a 64 at start: a missing or different file leaves its pictures
- * the game's own (logged). Below: per game texture (key, size, font or
- * not), the file that replaces it and that file's FNV-1a 64. */
+ * hudtrick.xsh) in a folder beside its executable, hd-hud (XBOX_HD_HUD=1, or
+ * another folder): at x2, colours as they are (no factor), 32-bit BGRA
+ * without compression. Each file is checked against its FNV-1a 64 at start:
+ * a missing or different file leaves its pictures the game's own (logged).
+ * The game's two fonts need no file: their letters are drawn from outlines,
+ * in the game's own layout (nv2a_hudfont.h), for every text of the game. It is all used with or without a
+ * pack; with a pack too, the pack's own HUD files are not read. Below: per
+ * game texture (key, size), the font drawn or the file that replaces it and
+ * that file's FNV-1a 64. */
 typedef struct { uint64_t key; uint16_t w, h; uint8_t font; const char *file; uint64_t fnv; } HudFile;
 static const HudFile k_hud_files[] = {
     { 0x45fe446c0807cf2cull, 256, 256, 0, "map1.dds",  0xb272ce1d6ea2fa09ull },   /* swizzled, linear */
     { 0x822e3378d331eb34ull, 256, 256, 0, "map1.dds",  0xb272ce1d6ea2fa09ull },
     { 0x9a7403ebcdb5948eull, 256, 256, 0, "map4.dds",  0x1f766b66d1371a9dull },
     { 0x13d0d53887040446ull, 256, 256, 0, "map4.dds",  0x1f766b66d1371a9dull },
-    { 0x198cecc8c4fcd9a5ull, 256, 256, 1, "title.dds", 0xf86d35c42d0cd6f1ull },
-    { 0xe3c2303845c51fa5ull, 128, 128, 1, "menu.dds",  0x0f7651de3b7295b5ull },
+    { 0x198cecc8c4fcd9a5ull, 256, 256, HUDFONT_TITLE, "(title.ffn, drawn)", 0 },
+    { 0xe3c2303845c51fa5ull, 128, 128, HUDFONT_MENU,  "(menu.ffn, drawn)",  0 },
 };
 #define N_HUD_FILES ((int)(sizeof k_hud_files / sizeof k_hud_files[0]))
 
@@ -341,14 +344,14 @@ static int hud_file_ok(const char *name, uint64_t fnv, const char **why)
     return 1;
 }
 
-/* The shipped HUD's entries whose file is right; returns the files found. */
+/* The shipped HUD's entries whose file is right, and its fonts; returns the files found. */
 static int add_shipped(int *files_total)
 {
     const char *seen[N_HUD_FILES];
     int ok[N_HUD_FILES], nseen = 0, nok = 0, i, j;
     for (i = 0; i < N_HUD_FILES; i++) {
         const HudFile *f = &k_hud_files[i];
-        int good = -1;
+        int good = f->font ? 1 : -1;
         HdEnt e;
         for (j = 0; j < nseen; j++)
             if (!strcmp(seen[j], f->file)) good = ok[j];
@@ -363,21 +366,14 @@ static int add_shipped(int *files_total)
             nok += good;
         }
         if (!good) continue;
-        if (f->font) {                    /* its letters' places: the glyph lines */
-            for (j = 0; j < g_nglyph && g_glyph[j].key != f->key; j++) {}
-            if (j == g_nglyph) {
-                fprintf(stderr, "[HDTEX] HD HUD: no glyph lines for %s in the index: that font stays the game's own\n",
-                        f->file);
-                continue;
-            }
-        }
         memset(&e, 0, sizeof e);
         e.key = f->key;
         e.w = f->w;
         e.h = f->h;
         e.kr = e.ka = 100;
         e.hud = !f->font;
-        e.font = f->font;
+        e.font = f->font != 0;
+        e.drawn = f->font;
         e.shipped = 1;
         e.file = f->file;
         if (!add_ent(&e)) break;
@@ -404,6 +400,59 @@ static int hud_dir_from(const char *v)
     }
     return 1;
 }
+
+int hdtex_hud_letters(void)
+{
+    return hdtex_on() && g_hud_dir[0];
+}
+
+/* ── The HD HUD's fonts ────────────────────────────────────────────────
+ * The title writes all its texts with them, from its first screen on: they are drawn as the game starts (hdtex_on, on the
+ * workers), so that a font's first text already has our letters, and kept for good: the title loads its fonts again
+ * between its menus and its races, and each copy is given the same texture at once. */
+typedef struct {
+    int drawn;                           /* HUDFONT_* */
+    uint32_t w, h, levels;
+    HANDLE ready;                        /* set once blocks, bits, bytes and ms are final */
+    uint8_t *blocks;                     /* until the texture is made; NULL: could not be drawn */
+    const void *bits[16];
+    size_t bytes;
+    double ms;
+    IDirect3DTexture8 *tex;              /* pump thread */
+} HdFont;
+static HdFont g_font[2];
+
+static void font_draw(HdFont *f)
+{
+    double t0 = now_ms();
+    uint32_t s = HUDFONT_SCALE;
+    f->levels = 1;                       /* down to the title's own size: its fonts have one level (see build) */
+    while (s > 1) { s /= 2; f->levels++; }
+    f->blocks = hudfont_atlas(f->drawn, f->w, f->h, HUDFONT_SCALE, f->levels, f->bits, &f->bytes);
+    f->ms = now_ms() - t0;
+    SetEvent(f->ready);
+}
+
+/* The font's texture (the caller's own reference), made at its first use; NULL if it cannot be. *made: its size, then. */
+static IDirect3DTexture8 *font_texture(HdFont *f, uint32_t *made)
+{
+    *made = 0;
+    if (!f->tex) {
+        WaitForSingleObject(f->ready, INFINITE);     /* long done: the title takes seconds to its first text */
+        if (!f->blocks) return NULL;
+        if (FAILED(d3d8_CreateTextureWithData(f->w * HUDFONT_SCALE, f->h * HUDFONT_SCALE, f->levels, D3DFMT_DXT5,
+                                              f->bits, &f->tex)))
+            f->tex = NULL;
+        free(f->blocks);
+        f->blocks = NULL;
+        if (!f->tex) return NULL;
+        *made = (uint32_t)f->bytes;
+    }
+    f->tex->lpVtbl->AddRef(f->tex);
+    return f->tex;
+}
+
+static void fonts_start(void);           /* below, with the workers */
 
 int hdtex_on(void)
 {
@@ -473,9 +522,13 @@ int hdtex_on(void)
                 (unsigned)(g_budget >> 20),
                 g_sync ? "loaded at first use (synchronous)" : "loaded by worker threads");
     if (g_hud_dir[0])
-        fprintf(stderr, "[HDTEX] HD HUD: %d of %d files from %s (%d textures, x2)%s\n",
-                hud_found, hud_files, g_hud_dir, g_n - pack_entries,
+        fprintf(stderr, "[HDTEX] HD HUD: %d of %d files from %s (x2), 2 fonts drawn (x%u), %d textures%s\n",
+                hud_found, hud_files, g_hud_dir, HUDFONT_SCALE, g_n - pack_entries,
                 g_pack ? "; the pack's own HUD files are not read" : "");
+    if (g_hud_dir[0]) {
+        fonts_start();
+        if (g_frame_gate >= 0) g_frame_gate |= 1 << HDTEX_GATE_FONT;   /* what is drawn before the first image, too */
+    }
     g_state = 1;
     return 1;
 }
@@ -654,8 +707,6 @@ static void enlarge(const uint8_t *orig, uint32_t ow, uint32_t oh, uint32_t s, u
     }
 }
 
-static void half_level(const uint8_t *s, uint32_t w, uint32_t h, uint8_t *d);
-
 /* A font's HD atlas in the game's layout. The pack has the same letters in
  * HD, laid out in another order: `hd` (W x H, its level 0, alpha already
  * scaled) becomes the game's atlas `orig` (ow x oh, BGRA) enlarged s times
@@ -663,31 +714,18 @@ static void half_level(const uint8_t *s, uint32_t w, uint32_t h, uint8_t *d);
  * in the pack (glyph lines of this key) is copied from the pack's HD atlas to
  * its place in the game's layout: white, alpha = the pack's coverage, as the
  * game's own font (white, alpha = coverage). A glyph the index does not list
- * stays the game's own. Returns 0 when the sizes do not fit (no texture).
- *
- * A shipped font (`shipped`: the HD HUD's file, x2, its letters already in the
- * game's layout): the game's atlas is enlarged at x4 and halved (box), then
- * each glyph takes the file's letter at its own place (the same place as in
- * the game's atlas). */
-static int font_compose(uint8_t *hd, uint32_t W, uint32_t H, const uint8_t *orig, uint32_t ow, uint32_t oh,
-                        uint64_t key, int shipped)
+ * stays the game's own. Returns 0 when the sizes do not fit (no texture). */
+static int font_compose(uint8_t *hd, uint32_t W, uint32_t H, const uint8_t *orig, uint32_t ow, uint32_t oh, uint64_t key)
 {
     uint32_t s = ow ? W / ow : 0, x, y, i, n = 0;
-    uint8_t *src, *big = NULL;
+    uint8_t *src;
     if (s < 2 || W != ow * s || H != oh * s || !(src = (uint8_t *)malloc((size_t)W * H * 4))) return 0;
     memcpy(src, hd, (size_t)W * H * 4);
-    if (!shipped) {
-        enlarge(orig, ow, oh, s, hd);
-    } else {
-        if (!(big = (uint8_t *)malloc((size_t)W * H * 16))) { free(src); return 0; }
-        enlarge(orig, ow, oh, s * 2, big);
-        half_level(big, W * 2, H * 2, hd);
-        free(big);
-    }
+    enlarge(orig, ow, oh, s, hd);
     for (i = 0; i < (uint32_t)g_nglyph; i++) {
         const HdGlyph *g = &g_glyph[i];
         uint32_t gw = g->gw * s, gh = g->gh * s, X = g->gx * s, Y = g->gy * s;
-        uint32_t hx = shipped ? X : g->hx, hy = shipped ? Y : g->hy;
+        uint32_t hx = g->hx, hy = g->hy;
         if (g->key != key || g->gx + g->gw > ow || g->gy + g->gh > oh || hx + gw > W || hy + gh > H)
             continue;
         for (y = 0; y < gh; y++)
@@ -775,7 +813,7 @@ static IDirect3DTexture8 *build(const HdEnt *e, const uint8_t *orig, uint32_t ow
             dds_decode(kind, file + off, lw, lh, dst);
             to_bgra_scaled(dst, (size_t)lw * lh, e->kr, e->ka);
             if (orig && e->font) {           /* font: its HD letters in the game's layout */
-                if (!font_compose(dst, lw, lh, orig, ow, oh, e->key, e->shipped)) goto done;
+                if (!font_compose(dst, lw, lh, orig, ow, oh, e->key)) goto done;
                 if (e->soft) soften_alpha(dst, lw, lh, (int)e->soft * (int)(lw / ow / 2) * (int)(lw / ow / 2));
             } else if (orig)                 /* HUD atlas: thin strips keep the game's colour, */
                 keep_thin_strips(dst, lw, lh, orig, ow, oh);   /* the mips are made from it */
@@ -810,6 +848,7 @@ done:
  * worker holding it, the last to let go frees it. */
 struct HdJob {
     const HdEnt *e;
+    HdFont *font;                        /* a font of the HD HUD: to draw, or its texture given (hdtex_request) */
     struct HdJob *next;                  /* queue */
     volatile LONG done;                  /* 1 = tex / bytes / ms are final */
     volatile LONG cancelled;
@@ -838,7 +877,8 @@ static void job_release(HdJob *j)
 static void job_run(HdJob *j)
 {
     double t0 = now_ms();
-    if (!j->cancelled) j->tex = build(j->e, j->orig, j->ow, j->oh, j->glevels, &j->bytes);
+    if (j->font) font_draw(j->font);
+    else if (!j->cancelled) j->tex = build(j->e, j->orig, j->ow, j->oh, j->glevels, &j->bytes);
     j->ms = now_ms() - t0;
     MemoryBarrier();
     InterlockedExchange(&j->done, 1);
@@ -882,6 +922,43 @@ static int start_workers(void)
     return g_workers > 0;
 }
 
+static void job_queue(HdJob *j)
+{
+    EnterCriticalSection(&g_qlock);
+    if (g_qtail) g_qtail->next = j; else g_qhead = j;
+    g_qtail = j;
+    LeaveCriticalSection(&g_qlock);
+    WakeConditionVariable(&g_qwake);
+}
+
+/* The HD HUD's fonts, drawn on the workers (here without them, or when the memory is short). */
+static void fonts_start(void)
+{
+    int i, n = 0;
+    for (i = 0; i < N_HUD_FILES && n < (int)(sizeof g_font / sizeof g_font[0]); i++) {
+        HdFont *f = &g_font[n];
+        HdJob *j;
+        if (!k_hud_files[i].font) continue;
+        f->drawn = k_hud_files[i].font;
+        f->w = k_hud_files[i].w;
+        f->h = k_hud_files[i].h;
+        f->ready = CreateEventA(NULL, TRUE, FALSE, NULL);
+        n++;
+        if (g_sync || !(j = (HdJob *)calloc(1, sizeof *j))) { font_draw(f); continue; }
+        j->font = f;
+        j->refs = 1;                     /* the worker's: nobody collects it */
+        job_queue(j);
+    }
+}
+
+static HdFont *font_of(int drawn)
+{
+    int i;
+    for (i = 0; i < (int)(sizeof g_font / sizeof g_font[0]); i++)
+        if (g_font[i].drawn == drawn) return &g_font[i];
+    return NULL;
+}
+
 HdJob *hdtex_request(const uint8_t *level0, uint32_t n0, uint32_t w, uint32_t h, uint32_t levels, int *gate)
 {
     HdEnt key, *e;
@@ -900,6 +977,15 @@ HdJob *hdtex_request(const uint8_t *level0, uint32_t n0, uint32_t w, uint32_t h,
     if (!(j = (HdJob *)calloc(1, sizeof *j))) return NULL;
     j->e = e;
     j->glevels = levels;
+    if (e->drawn) {                      /* its texture is there already: the job is a finished one */
+        j->font = font_of(e->drawn);
+        j->t_req = now_ms();
+        j->tex = j->font ? font_texture(j->font, &j->bytes) : NULL;
+        j->ms = j->bytes ? j->font->ms : 0.0;
+        j->refs = 1;
+        j->done = 1;
+        return j;
+    }
     /* A HUD atlas (32-bit, swizzled in guest memory: linear images never get
      * here) hands its own texels over, unswizzled, for keep_thin_strips. */
     if (e->hud && n0 == w * h * 4 && w && h && !(w & (w - 1)) && !(h & (h - 1)) &&
@@ -935,13 +1021,11 @@ HdJob *hdtex_request(const uint8_t *level0, uint32_t n0, uint32_t w, uint32_t h,
         return j;
     }
     j->refs = 2;
-    EnterCriticalSection(&g_qlock);
-    if (g_qtail) g_qtail->next = j; else g_qhead = j;
-    g_qtail = j;
-    LeaveCriticalSection(&g_qlock);
-    WakeConditionVariable(&g_qwake);
+    job_queue(j);
     return j;
 }
+
+int hdtex_ready(const HdJob *j) { return j->done != 0; }
 
 int hdtex_collect(HdJob *j, IDirect3DTexture8 **tex, uint32_t *gpu_bytes)
 {
@@ -956,11 +1040,11 @@ int hdtex_collect(HdJob *j, IDirect3DTexture8 **tex, uint32_t *gpu_bytes)
         fprintf(stderr, "[HDTEX] could not load %s/%s\n", g_dir, j->e->file);
     } else {
         *tex = j->tex;
-        *gpu_bytes = j->bytes;
+        *gpu_bytes = j->font ? 0 : j->bytes;   /* a font is kept: not the cache's to count, nor to drop for its budget */
         j->tex = NULL;                    /* the caller owns it now */
         g_hits++;
-        g_bytes_made += *gpu_bytes;
-        g_live += *gpu_bytes;
+        g_bytes_made += j->bytes;
+        g_live += j->bytes;
         if (g_live > g_live_max) g_live_max = g_live;
         g_ms_total += j->ms;
         if (j->ms > g_ms_max) g_ms_max = j->ms;
@@ -968,7 +1052,7 @@ int hdtex_collect(HdJob *j, IDirect3DTexture8 **tex, uint32_t *gpu_bytes)
         if (wait > g_wait_max) g_wait_max = wait;
         if (g_log)
             fprintf(stderr, "[HDTEX] hit %016llx %ux%u -> %s (%.1f ms work, %.1f ms until used, %u KB)\n",
-                    (unsigned long long)j->e->key, j->e->w, j->e->h, j->e->file, j->ms, wait, *gpu_bytes >> 10);
+                    (unsigned long long)j->e->key, j->e->w, j->e->h, j->e->file, j->ms, wait, j->bytes >> 10);
         if (g_log || g_hits % 100 == 1)
             fprintf(stderr, "[HDTEX] %u loaded (%.0f MB made, %.0f MB alive, %.0f MB most), %u misses, %u failed, "
                             "%u dropped (%u over budget), %u cancelled; work %.1f ms mean, %.1f ms max, %.0f ms total; "

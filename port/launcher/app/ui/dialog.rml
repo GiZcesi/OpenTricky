@@ -138,12 +138,11 @@
             <div class="kick">ABOUT</div>
             <div class="dh">OPENTRICKY v{{version}}</div>
             <div class="kv"><span class="k">PROJECT</span><span class="v">OpenTricky by GiZ</span></div>
-            <div class="kv"><span class="k">PORT</span><span class="v">SSX Tricky PC by MatiasRiveraC</span></div>
             <div class="kv"><span class="k">RECOMPILER</span><span class="v">xboxrecomp by sp00nznet</span></div>
             <div class="kv"><span class="k">EMULATION</span><span class="v">Parts of xemu (graphics and audio)</span></div>
             <div class="kv"><span class="k">SSX RESEARCH</span><span class="v">Archy (GlitcherOG) and SSX-Library</span></div>
             <div class="kv"><span class="k">SMAA</span><span class="v">Jorge Jimenez et al.</span></div>
-            <div class="kv"><span class="k">HUD ART</span><span class="v">Bl4ckH4nd</span></div>
+            <div class="kv"><span class="k">HUD ICONS</span><span class="v">Bl4ckH4nd</span></div>
             <div class="kv"><span class="k">HD TEXTURES</span><span class="v">Bl4ckH4nd (not included)</span></div>
             <div class="btns">
                 <span class="mbtn" id="licences" data-event-click="dlg('licences')"><span>Licences</span></span>

@@ -1540,8 +1540,14 @@ int d3d8_sync_left_out(void)
     return s_left_out;
 }
 
+int d3d8_HostNoDraw(void);              /* d3d8_device.c */
 HRESULT d3d8_sync_present(IDXGISwapChain *sc, double *dxgi_ms)
 {
+    if (d3d8_HostNoDraw()) {            /* a hidden game shows nothing: no wait, no Present; its reports still written */
+        if (s_before_present) s_before_present();
+        if (dxgi_ms) *dxgi_ms = 0.0;
+        return S_OK;
+    }
     static double last_arrive, arrive_avg;
     double t0, t1, t2, wait_ms = 0.0;
     UINT sync, flags = 0;

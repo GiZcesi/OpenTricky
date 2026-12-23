@@ -423,6 +423,47 @@ static void perf_pb_tick(uint8_t *mem_base)
         nv2a_live_pb_tick(mem_base);
 }
 
+/*
+ * Fork: the pump's sleep once it has nothing left to translate. It used to
+ * ask again after a Sleep(1), which ends on the system timer's next tick: the
+ * commands of a frame waited up to a millisecond for it, and the frames left
+ * on whole milliseconds (6, 7 or 8 ms apart at a 144 fps limit, not 6.94)
+ * however regular the title's own frames were. Now the title's kick (0x16B440,
+ * where it hands its commands to the GPU) wakes the pump.
+ *
+ * Lost wake-ups: the pump reads the count of kicks before it looks for
+ * commands, says that it sleeps (full barrier), and WaitOnAddress compares the
+ * count after registering; the title publishes its commands, counts the kick
+ * (full barrier), then reads whether the pump sleeps. Either the title sees
+ * the pump asleep and wakes it, or the pump sees the new count and does not
+ * sleep. The 1 ms bound stays for what comes without a kick (the audio
+ * controller's registers, a video's frames, a window that has to keep
+ * answering): those are looked at as often as before.
+ */
+static volatile LONG g_kicks;           /* title: kicks so far */
+static volatile LONG g_pump_asleep;     /* pump: in pump_sleep */
+
+static int pump_wake_on(void)
+{
+    return 1;
+}
+
+/* Title's thread: commands were just handed over. */
+void xbox_pfifo_kicked(void)
+{
+    InterlockedIncrement(&g_kicks);
+    if (g_pump_asleep) WakeByAddressSingle((PVOID)&g_kicks);
+}
+
+/* Pump: nothing to do since `seen` kicks. 1: a kick came. */
+static int pump_sleep(LONG seen)
+{
+    InterlockedExchange(&g_pump_asleep, 1);
+    WaitOnAddress((volatile VOID *)&g_kicks, &seen, sizeof seen, 1);
+    InterlockedExchange(&g_pump_asleep, 0);
+    return g_kicks != seen;
+}
+
 extern int pgraph_d3d11_reports_pending(void);
 extern int d3d8_pump_alt_off(void);
 static int occ_wait_on(void)
@@ -1386,6 +1427,7 @@ static DWORD WINAPI xbox_pfifo_pump_thread(LPVOID param)
     int idle = 0;
 
     while (g_pfifo_pump_running) {
+        LONG kicks = g_kicks;                       /* before anything is read (pump_sleep) */
         g_pump_beats++;
         /* Guest .text must not change after load. A jump table at Xbox VA
          * 0x000FB030 (GfxContext_ApplyRenderStateDelta's switch) reads back
@@ -1520,7 +1562,8 @@ static DWORD WINAPI xbox_pfifo_pump_thread(LPVOID param)
          * back for more instead of sleeping a millisecond. The title waits
          * on fences the pump acknowledges (D3D_BlockOnTime), and a race
          * frame has several: each paid up to 1-2 ms of Sleep(1) latency,
-         * about a tenth of the main thread. Sleep only once idle. */
+         * about a tenth of the main thread. Sleep only once idle, until the
+         * title's next kick (pump_sleep). */
         if (seen_put != last_put) {
             static int klog = -1;
             if (klog < 0) { const char *e = getenv("XBOX_FLIP_LOG"); klog = e && e[0] == '1'; }
@@ -1547,8 +1590,10 @@ static DWORD WINAPI xbox_pfifo_pump_thread(LPVOID param)
              * sleeping until the report is written -- the same value, only
              * sooner. XBOX_FIX_PUMP_OCCWAIT=0: the old Sleep(1). */
             SwitchToThread();
-        } else {
+        } else if (!pump_wake_on()) {
             Sleep(1);
+        } else if (pump_sleep(kicks)) {
+            idle = 0;
         }
     }
     return 0;

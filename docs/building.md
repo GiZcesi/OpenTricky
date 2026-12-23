@@ -94,5 +94,5 @@ The launcher's build copies `ui/` and writes `THIRD-PARTY-LICENSES.txt` next to 
 
 `--direct` starts straight away at 640×480, with the save folder `hdd/` next to the executable.
 Settings can also be given as `XBOX_*` environment variables, which win over `settings.ini`.
-The diagnostic switches (`XBOX_FPS_LOG`, `XBOX_PROFILE`, `XBOX_NV2A_DRAWLOG`, …) are listed in `xboxrecomp/tools/audit/README.md`.
+The diagnostic switches (`XBOX_FPS_LOG`, `XBOX_PROFILE`, `XBOX_NV2A_DRAWLOG`, …) are described in the source files that read them, in `port/src/` and `xboxrecomp/src/`.
 

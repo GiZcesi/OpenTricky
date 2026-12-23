@@ -22,7 +22,7 @@ import os
 import sys
 import time
 
-from . import config
+from . import config, sse_ftz
 from .translator import BatchTranslator
 from .output import write_summary, print_stats, generate_header
 
@@ -297,6 +297,7 @@ def main():
             print(f"{stats['unresolved_stubs']} unresolved call targets stubbed "
                   f"(addresses called but not detected as functions)",
                   file=sys.stderr)
+        print(sse_ftz.report(), file=sys.stderr)
         for f_path in stats.get("files", []):
             print(f"  {f_path}", file=sys.stderr)
     else:

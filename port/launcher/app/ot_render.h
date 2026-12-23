@@ -62,5 +62,7 @@ public:
 bool ot_draw_icon(const std::string &name, int size, OtPixels &out);
 /* The panels' chamfer mask (launcher.rcss, @spritesheet chamfer). */
 bool ot_draw_chamfer(OtPixels &out);
+/* The same shape filled and edged, 2 dp, in two colours, 0xRRGGBBAA (launcher.rcss, @spritesheet chamfer-edge). */
+bool ot_draw_chamfer_edge(uint32_t fill, uint32_t edge, OtPixels &out);
 
 #endif /* OT_RENDER_H */

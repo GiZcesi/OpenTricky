@@ -46,6 +46,7 @@
 
 extern __thread uint32_t g_eax;
 uint32_t xbox_HeapAlloc(uint32_t size, uint32_t alignment);
+int d3d8_HostHidden(void);       /* d3d8_device.c, XBOX_HIDDEN: a game nobody watches */
 
 /* xboxrecomp/src/input -- declared here rather than including its header,
  * which pulls in the platform's Xbox-flavoured winnt definitions. */
@@ -103,13 +104,16 @@ static int pad_connected(unsigned port)
  * XBOX_INPUT_AUTOPRESS still works). XInput reads a pad whatever window has
  * focus, so someone playing while a test runs changes what the test measures
  * -- a skipped video moved every captured frame and made a crash appear in
- * some gate runs and not others. The audit tools set this. */
+ * some gate runs and not others. The audit tools set this.
+ * A hidden game ignores them too: the player holds the controller in the
+ * launcher's menus. None is opened (SDL is started by the first read); the
+ * title has one at rest on port 0. */
 static int host_input_enabled(void)
 {
     static int v = -1;
     if (v < 0) {
         const char *e = getenv("XBOX_INPUT_HOST");
-        v = !(e && e[0] == '0');
+        v = !(e && e[0] == '0') && !d3d8_HostHidden();
     }
     return v;
 }
@@ -399,11 +403,14 @@ void sub_00180BFA(void)   /* XInputSetState -- rumble, completed at once */
         v.wLeftMotorSpeed  = MEM16(fb + 0x42);
         v.wRightMotorSpeed = MEM16(fb + 0x44);
         /* The controller that plays on the port; the port's XInput index in a
-         * test run that ignores the physical pads, or with the test controller */
-        if (controls_sdl_on() && host_input_enabled() && !controls_fake_enabled())
-            controls_port_rumble((DWORD)port, v.wLeftMotorSpeed, v.wRightMotorSpeed);
-        else
-            xbox_InputSetState((DWORD)port, &v);
+         * test run that ignores the physical pads, or with the test controller.
+         * None for a hidden game: the player holds it in the launcher's menus */
+        if (!d3d8_HostHidden()) {
+            if (controls_sdl_on() && host_input_enabled() && !controls_fake_enabled())
+                controls_port_rumble((DWORD)port, v.wLeftMotorSpeed, v.wRightMotorSpeed);
+            else
+                xbox_InputSetState((DWORD)port, &v);
+        }
         MEM32(fb + 0) = 0;       /* Header.dwStatus: done (the title polls it) */
     }
     hle_return(port >= 0 ? ERR_IO_PENDING : ERR_NOT_CONNECTED, 8);

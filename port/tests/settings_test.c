@@ -4,7 +4,7 @@
  * writing, and where the file goes.
  *
  *   gcc -std=c99 -Wall -Wextra -I port/src port/tests/settings_test.c port/src/settings.c \
- *       -lshell32 -lole32 -o settings_test.exe && ./settings_test.exe <scratch folder>
+ *       -lshell32 -lole32 -luuid -o settings_test.exe && ./settings_test.exe <scratch folder>
  *
  * (or cmake -DSSX_BUILD_TESTS=ON: target settings_test). The scratch folder
  * is created if missing; the test writes only inside it.
@@ -140,8 +140,6 @@ static void test_defaults_presets(void)
         for (p = 0; p < SETTINGS_PRESET_COUNT; p++) CHECK_STR(settings_def(S_SHADOW_SOFTNESS)->preset[p], "100");
     }
     CHECK(settings_get_bool(&A, S_SAVE_BACKUP));
-    CHECK(settings_get_bool(&A, S_SMOOTH_MOTION));
-    CHECK(settings_def(S_SMOOTH_MOTION)->flags & SETTING_HIDDEN);
     /* the leg smoothing: shown, PC, on by default and in Recommended, off in Original Xbox and
      * Steam Deck (Advanced) */
     CHECK(settings_get_bool(&A, S_SMOOTH_LEGS));
@@ -220,15 +218,11 @@ static void test_defaults_presets(void)
         CHECK(settings_set(&A, S_WEATHER, "original") && settings_choice_index(&A, S_WEATHER) == 0);
         settings_defaults(&A);
     }
-    /* The Time Challenge ghost: a hidden row, off in every preset (the code kept) */
-    {
-        int p;
-        CHECK(settings_find("Game", "TimeChallengeGhost") == S_TC_GHOST);
-        CHECK(settings_def(S_TC_GHOST)->flags & SETTING_HIDDEN);
-        CHECK(settings_def(S_TC_GHOST)->tab == SETTINGS_TAB_NONE);
-        CHECK(!settings_get_bool(&A, S_TC_GHOST));
-        for (p = 0; p < SETTINGS_PRESET_COUNT; p++) CHECK_STR(settings_def(S_TC_GHOST)->preset[p], "0");
-    }
+    /* a fix is always on: no key turns one off */
+    CHECK(settings_find("Advanced", "SmoothMotion") < 0 && settings_find("Advanced", "FixKickWait") < 0);
+    CHECK(settings_find("Graphics", "FixCullWinding") < 0 && settings_find("Graphics", "FixOcclusion") < 0);
+    CHECK(settings_find("Graphics", "FixTexturePassThrough") < 0 && settings_find("Graphics", "FixGamma") < 0);
+    CHECK(settings_find("Game", "TimeChallengeGhost") < 0 && settings_find("Game", "TimeChallengeGhostOpacity") < 0);
     CHECK(settings_find("Display", "AntiAliasing") < 0 && settings_find("Graphics", "MSAA") < 0);   /* MSAA removed */
     CHECK_STR(settings_get(&A, S_MENUS), "4:3");
     /* Save profile: My save by default, shown in GAME, the player's choice (no preset) */
@@ -373,16 +367,13 @@ static void test_text(void)
     settings_set(&A, S_KEY_FIRST + 1, "=");
     settings_set(&A, S_KEY_FIRST + 2, ";");
     settings_set(&A, S_PAD_FIRST + 3, "None");
-    settings_set(&A, S_SMOOTH_MOTION, "0");
-    settings_set(&A, S_FIX_GAMMA, "0");
+    settings_set(&A, S_HD_TEXTURES_MENUS, "1");
     settings_set(&A, S_THEME, "snowdream");
     settings_set(&A, S_SKIP_LAUNCHER, "1");
     n = fmt(&A, &t);
     CHECK(strstr(t, "[Meta]\nVersion=1\n") != NULL);
-    CHECK(strstr(t, "SmoothMotion=0\n") != NULL);
-    CHECK(strstr(t, "FixGamma=0\n") != NULL);
-    CHECK(strstr(t, "FixCullWinding=") == NULL);         /* hidden at its default: not written */
-    CHECK(strstr(t, "HdTexturesMenus=") == NULL);
+    CHECK(strstr(t, "HdTexturesMenus=1\n") != NULL);
+    CHECK(strstr(t, "LookLikeXbox=") == NULL);           /* hidden at its default: not written */
     for (i = 0; i < SETTINGS_COUNT; i++)                  /* pending at its default: not written */
         if (settings_def(i)->flags & SETTING_PENDING) {
             char k[96];
@@ -409,6 +400,21 @@ static void test_text(void)
         CHECK(r == SETTINGS_LOAD_OK && bad == 0);
         CHECK(settings_get_bool(&B, S_SOFT_SHADOWS));
         CHECK_STR(settings_get(&B, S_SHADOW_SOFTNESS), "100");
+    }
+
+    /* a file of 0.1.9 with the retired keys: read without a note, nothing changed, the lines kept */
+    {
+        static const char old[] = "[Meta]\nVersion=1\nPresets=4\nLauncherRev=1\n[Graphics]\nFixCullWinding=0\n"
+            "FixOcclusion=0\nFixTexturePassThrough=0\nFixGamma=0\n[Game]\nTimeChallengeGhost=1\n"
+            "TimeChallengeGhostOpacity=60\n[Advanced]\nSmoothMotion=0\nFixKickWait=0\n";
+        r = settings_parse(&B, old, sizeof old - 1, &bad);
+        CHECK(r == SETTINGS_LOAD_OK && bad == 0);
+        CHECK_STR(B.ignored, "");
+        settings_defaults(&A);
+        for (i = 0; i < SETTINGS_COUNT; i++) CHECK_STR(settings_get(&B, i), settings_get(&A, i));
+        n = fmt(&B, &t);
+        CHECK(strstr(t, "FixGamma=0\n") != NULL && strstr(t, "SmoothMotion=0\n") != NULL);
+        free(t);
     }
 
     /* a pending setting changed by hand is written (the first boolean one, if any) */
@@ -721,6 +727,47 @@ static int first_preset(int wine, const char *vendor, const char *product, const
         CHECK(why[0] != 0);                     /* always a reason for the log */
         return r;
     }
+}
+
+/* Whose file leaves the first start's preset to be chosen: none, or one that names no setting of the presets */
+static void test_first_start_file(void)
+{
+    static const char rl[] = "[Meta]\nVersion=1\nPresets=4\nLauncherRev=1\n\n[Launcher]\nCheckForUpdates=never\n";   /* RecompLauncher's */
+    static const char rl_set[] = "[Meta]\nVersion=1\nPresets=4\nLauncherRev=1\n[Launcher]\nCheckForUpdates=never\nSkipLauncher=1\n"
+                                 "[Audio]\nSpeakers=5.1\n[Controls]\nButtonStyle=ps2\n";
+    static const char mine[] = "[Meta]\nVersion=1\nPresets=4\n[Launcher]\nCheckForUpdates=never\n[Display]\nRenderScale=100\n";
+    static const char typo[] = "[Meta]\nVersion=1\nPresets=4\n[Display]\nRenderScale=lots\n";
+    static const char old1[] = "[Meta]\nVersion=1\n[Display]\nFrameRateLimit=60\nVSync=on\n";       /* 0.1.3's: no Presets mark */
+    static const char ancient[] = "[ssx]\nwidth=1280\n";
+    static char text[65536], again[65536];
+    int bad, st, i;
+    settings_defaults(&A);
+    CHECK(settings_first_start(&A, SETTINGS_LOAD_MISSING) == 1);
+    CHECK(settings_first_start(&A, SETTINGS_LOAD_ERROR) == 0);                       /* a file that could not be read: never over it */
+    st = settings_parse(&A, rl, strlen(rl), &bad);
+    CHECK(st == SETTINGS_LOAD_OK && bad == 0 && settings_first_start(&A, st) == 1);
+    st = settings_parse(&A, rl_set, strlen(rl_set), &bad);                          /* its choices out of the presets: kept */
+    CHECK(st == SETTINGS_LOAD_OK && bad == 0 && settings_first_start(&A, st) == 1);
+    settings_apply_preset(&A, SETTINGS_PRESET_STEAM_DECK);
+    CHECK_STR(settings_get(&A, S_CHECK_UPDATES), "never");
+    CHECK(settings_get_bool(&A, S_SKIP_LAUNCHER) == 1);
+    CHECK_STR(settings_get(&A, S_SPEAKERS), "5.1");
+    CHECK_STR(settings_get(&A, S_BUTTON_STYLE), "ps2");
+    settings_format(&A, text, sizeof text);                                          /* written: never again */
+    st = settings_parse(&B, text, strlen(text), &bad);
+    CHECK(st == SETTINGS_LOAD_OK && bad == 0 && settings_first_start(&B, st) == 0);
+    CHECK(settings_current_preset(&B) == SETTINGS_PRESET_STEAM_DECK);
+    settings_format(&B, again, sizeof again);
+    CHECK_STR(again, text);
+    for (i = 0; i < 3; i++) {                                                        /* a player's, even at the default or mistyped; an older one's */
+        const char *f = i == 0 ? mine : i == 1 ? typo : old1;
+        st = settings_parse(&A, f, strlen(f), &bad);
+        CHECK(st == SETTINGS_LOAD_OK && settings_first_start(&A, st) == 0);
+    }
+    st = settings_parse(&A, ancient, strlen(ancient), &bad);
+    CHECK(st == SETTINGS_LOAD_NOT_V1 && settings_first_start(&A, st) == 0);
+    settings_defaults(&A);
+    settings_defaults(&B);
 }
 
 static void test_first_start(const char *root)
@@ -1246,6 +1293,8 @@ static void test_skip_launcher(void)
     static const char *const metas[] = { "", "Presets=2\n", "Presets=3\n", "Presets=4\n", "LauncherRev=0\n" };
     static char on[1024], off[1024], text[65536], again[65536];
     int bad, i, k;
+    CHECK_STR(settings_def(S_SKIP_LAUNCHER)->label, "Skip launcher");        /* it lasts; its key in the file stays */
+    CHECK_STR(settings_def(S_SKIP_LAUNCHER)->key, "SkipLauncher");
     for (i = 0; i < (int)(sizeof metas / sizeof metas[0]); i++) {
         static const char body[] = "[Launcher]\nCheckForUpdates=never\nUpdateChannel=unstable\nSkipLauncher=%d\n[Display]\nFrameRateLimit=144\n"
                                    "[Game]\nSaveProfile=mine\nDiscImage=D:\\a b.iso\n[Advanced]\nShowFrameRate=1\n";
@@ -1285,6 +1334,7 @@ int main(int argc, char **argv)
     test_files(root);
     test_install_root(root);
     test_first_start(root);
+    test_first_start_file();
     test_ps_controllers();
     test_skip_launcher();
     printf("%s: %d checks, %d failed\n", s_fail ? "FAIL" : "PASS", s_checks, s_fail);

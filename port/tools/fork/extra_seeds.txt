@@ -1,5 +1,5 @@
 # Extra regen seeds, one address per line. See fork_regen.sh step 1.
-# Jump-table targets no function covers (switchtargets.py --addrs on a fresh regen):
+# Jump-table targets no function covers:
 0x000A3B13
 0x0013B14C
 0x001435FC
@@ -135,7 +135,7 @@
 0x00040A7D
 # closure round: stubs left by the previous seeds
 0x00040A7F
-# closure round: jump table 0x000A7E8C (sub_000A7C20), found by switchtargets.py after the stub rounds
+# closure round: jump table 0x000A7E8C (sub_000A7C20), found after the stub rounds
 0x000A7C45
 0x000A7D69
 0x000A7D95

@@ -217,6 +217,14 @@ static void report(int final)
     if (s_csv) fflush(s_csv);
 }
 
+static double s_tick_ref, s_tick_start;         /* game thread: the tick of the frame in progress */
+
+void perf_note_tick(double ref, double start)
+{
+    s_tick_ref = ref;
+    s_tick_start = start;
+}
+
 void perf_game_frame_end(int nticks)
 {
     double now = perf_now();
@@ -230,6 +238,8 @@ void perf_game_frame_end(int nticks)
     g_last_end = now;
     EnterCriticalSection(&s_lock);
     if (s_ng < WIN) s_g[s_ng++] = r;
+    if (s_csv && nticks)
+        fprintf(s_csv, "T,%.3f,%.3f,%.3f\n", now, s_tick_ref, s_tick_start);
     if (s_csv)
         fprintf(s_csv, "G,%.3f,%.3f,%u,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f\n", now, r.frame, r.nticks, r.tick,
                 (double)g_k[PZ_TICK], r.render, r.render_k, r.fwait, r.fwait_k, r.other);

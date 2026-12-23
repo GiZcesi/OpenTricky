@@ -8,8 +8,8 @@
  *             functions that had never been
  *             translated, so nothing was written at all);
  *   consumer  nv2a_pgraph_d3d11.c translates NV2A methods into draw calls, but
- *             was reachable only from nv2a_pb_replay.c, an offline tool that
- *             replays *captured* buffers.
+ *             was reachable only from an offline tool that replayed
+ *             *captured* buffers.
  *
  * This file is the join. It runs on the existing PFIFO pump thread (see
  * xbox_memory_layout.c), which already models "the software GPU consumes
@@ -68,7 +68,7 @@
 #include "../kernel/xbox_perf.h"
 #define XBOX_GUEST_RAM_BYTES ((uint32_t)XBOX_TOTAL_RAM)
 
-/* Push-buffer command header encoding (same as nv2a_pb_replay.c). */
+/* Push-buffer command header encoding. */
 #define PB_INC_MASK      0xE0030003u
 #define PB_INC_MATCH     0x00000000u
 #define PB_NONINC_MASK   0xE0030003u

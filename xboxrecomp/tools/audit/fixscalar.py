@@ -31,11 +31,11 @@ code at all is a report nobody can act on.
 
 **Correct as no-ops, and now marked as such**
 
-    prefetcht0 prefetchnta sfence wbinvd hlt ldmxcsr
+    prefetcht0 prefetchnta sfence wbinvd hlt
 
-These are cache and ordering hints, or -- for `ldmxcsr` -- an SSE control word
-this runtime does not model. Emitting nothing is the right translation; leaving
-them as `TODO` makes 23 correct translations look like holes.
+These are cache and ordering hints. Emitting nothing is the right translation;
+leaving them as `TODO` makes 22 correct translations look like holes.
+(`ldmxcsr` was in this list; the lifter now emits it: recomp_types.h.)
 
 **Not code**
 
@@ -70,7 +70,7 @@ XLATB = re.compile(r"^(?P<ind>\s*)/\* TODO: xlatb\s*\*/\s*$")
 CMPXCHG = re.compile(r"^(?P<ind>\s*)/\* TODO: cmpxchg dword ptr \[(?P<addr>[^\]]+)\], "
                      r"(?P<src>e[a-z]{2}) \*/\s*$")
 NOOP = re.compile(r"^(?P<ind>\s*)/\* TODO: (?P<mn>prefetcht0|prefetcht1|prefetcht2"
-                  r"|prefetchnta|sfence|lfence|mfence|wbinvd|hlt|ldmxcsr|int)\b[^*]*\*/\s*$")
+                  r"|prefetchnta|sfence|lfence|mfence|wbinvd|hlt|int)\b[^*]*\*/\s*$")
 FNSTCW = re.compile(r"^(?P<ind>\s*)/\* fnstcw word ptr \[(?P<addr>[^\]]+)\]"
                     r" - store FPU control word \*/\s*$")
 FLDCW = re.compile(r"^(?P<ind>\s*)/\* fldcw word ptr \[(?P<addr>[^\]]+)\]"
@@ -88,7 +88,6 @@ NOOP_WHY = {
     "mfence":      "memory ordering; the host is already ordered here",
     "wbinvd":      "cache writeback/invalidate",
     "hlt":         "halt until interrupt",
-    "ldmxcsr":     "SSE control word is not modelled",
     "int":         "debugger service trap; the int3 beside it already breaks",
 }
 

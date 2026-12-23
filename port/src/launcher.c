@@ -25,6 +25,7 @@
 #include "kernel/xbox_xdvdfs.h"
 
 static BOOL to_path(const WCHAR *w, char *out, size_t n);   /* below */
+int d3d8_HostHidden(void);       /* d3d8_device.c, XBOX_HIDDEN: a game nobody watches, the launcher's own work */
 
 /* ── Settings file ─────────────────────────────────────────────────── */
 
@@ -144,6 +145,7 @@ static void install_dir(char *out, size_t n)
 void launcher_mark_running(void)
 {
     char name[128];
+    if (d3d8_HostHidden()) return;               /* never the player's game */
     if (settings_instance_name("Game", name, sizeof name) && !CreateMutexA(NULL, FALSE, name))
         printf("warning: no running mark for the launcher (%lu)\n", (unsigned long)GetLastError());
 }
@@ -231,22 +233,17 @@ static void auto_resolution(int aspect, int fullscreen, int *w, int *h)
 
 /* ── Fork options ───────────────────────────────────────────── */
 
-/* The defaults are the program's own with no variable set: no SMAA, every
- * fidelity fix on, 8 audio buffers -- for test runs whose XBOX_FORK_INI
- * names no file. A player's defaults are the settings registry's (settings.h). */
+/* The defaults are the program's own with no variable set: no SMAA, 8 audio
+ * buffers -- for test runs whose XBOX_FORK_INI names no file. A player's defaults are the settings registry's (settings.h). */
 static void fork_defaults(LauncherConfig *c)
 {
     c->smaa = 0;
-    c->fidelity = 1;
     c->save_backup = 1;                 /* XBOX_SAVE_BACKUP's default */
-    c->smooth_motion = 1;               /* XBOX_FPS_INTERP's default */
     c->smooth_legs = 0;                 /* XBOX_FPS_SMOOTH_LEGS's default */
     c->smooth_seams = 0;                /* the terrain variables' default: nothing hooked */
     c->unlock_all = 0;                  /* XBOX_UNLOCK_ALL's default: My save */
-    c->fix_cullwind = c->fix_occlusion = c->fix_texpassthru = c->fix_gamma = 1;
     c->audio_queue = 8;
     c->audio_out = 0;                   /* auto */
-    c->fix_kickwait = 1;
     c->fps_cap = -2;                    /* the monitor's refresh rate: 60 on a 60 Hz screen */
     c->sync = LAUNCHER_SYNC_DEFAULT;
     c->soft_shadows = 0;
@@ -313,12 +310,6 @@ static void fork_from_settings(LauncherConfig *c, const Settings *s)
 
     i = settings_choice_index(s, S_SMAA);
     c->smaa = i > 0 ? i : 0;
-    c->fidelity        = 1;    /* the picture's fixes: always on (LookLikeXbox is read, not used) */
-    c->fix_cullwind    = settings_get_bool(s, S_FIX_CULL_WINDING);
-    c->fix_occlusion   = settings_get_bool(s, S_FIX_OCCLUSION);
-    c->fix_texpassthru = settings_get_bool(s, S_FIX_TEX_PASSTHROUGH);
-    c->fix_gamma       = settings_get_bool(s, S_FIX_GAMMA);
-    c->fix_kickwait    = settings_get_bool(s, S_FIX_KICKWAIT);
     c->audio_queue = settings_get_int(s, S_AUDIO_DELAY);
     if (c->audio_queue < 2 || c->audio_queue > 20) c->audio_queue = 8;
     i = settings_choice_index(s, S_SPEAKERS);
@@ -344,62 +335,9 @@ static void fork_from_settings(LauncherConfig *c, const Settings *s)
     i = settings_choice_index(s, S_BUTTON_STYLE);
     c->btn_icons = (i > 0 && (ICONS_PS2_READY || i != ICONS_PS2)) ? i : 0;
     c->save_backup   = settings_get_bool(s, S_SAVE_BACKUP);
-    c->smooth_motion = settings_get_bool(s, S_SMOOTH_MOTION);
     c->smooth_legs   = settings_get_bool(s, S_SMOOTH_LEGS);
     c->smooth_seams  = settings_get_bool(s, S_SMOOTH_SEAMS);
     c->unlock_all    = settings_choice_index(s, S_SAVE_PROFILE) == 1;   /* "unlockall" */
-}
-
-/* A path setting from the LauncherConfig: kept as it is in the file (relative,
- * or with characters outside the code page) when it still names the same path,
- * or when this side could not have it at all (no ANSI form: left empty here). */
-static void path_to_settings(Settings *s, int id, const char *ansi)
-{
-    char now[MAX_PATH], u8[SETTINGS_VALUE_MAX];
-    BOOL ok = u8_to_path(settings_get(s, id), now, sizeof now);
-    if ((ok && !strcmp(now, ansi)) || (!ok && !ansi[0])) return;
-    path_to_u8(ansi, u8, sizeof u8);
-    settings_set(s, id, u8);
-}
-
-static void fork_to_settings(Settings *s, const LauncherConfig *c)
-{
-    char v[16];
-    settings_set(s, S_SMAA, k_smaa_name[(c->smaa >= 0 && c->smaa <= 4) ? c->smaa : 0]);
-    settings_set(s, S_LOOK_LIKE_XBOX, c->fidelity ? "1" : "0");
-    settings_set(s, S_FIX_CULL_WINDING, c->fix_cullwind ? "1" : "0");
-    settings_set(s, S_FIX_OCCLUSION, c->fix_occlusion ? "1" : "0");
-    settings_set(s, S_FIX_TEX_PASSTHROUGH, c->fix_texpassthru ? "1" : "0");
-    settings_set(s, S_FIX_GAMMA, c->fix_gamma ? "1" : "0");
-    settings_set(s, S_FIX_KICKWAIT, c->fix_kickwait ? "1" : "0");
-    snprintf(v, sizeof v, "%d", c->audio_queue);
-    settings_set(s, S_AUDIO_DELAY, v);                 /* not one of the choices: unchanged */
-    settings_set(s, S_SPEAKERS, k_audioout_name[(c->audio_out >= 0 && c->audio_out <= 2) ? c->audio_out : 0]);
-    if (c->fps_cap == -2) snprintf(v, sizeof v, "monitor");
-    else if (c->fps_cap == -1) snprintf(v, sizeof v, "unlimited");
-    else snprintf(v, sizeof v, "%d", c->fps_cap);
-    settings_set(s, S_FPS_LIMIT, v);
-    settings_set(s, S_VSYNC, c->sync == LAUNCHER_SYNC_OFF ? "off" : c->sync == LAUNCHER_SYNC_ADAPTIVE ? "adaptive" : "on");
-    settings_set(s, S_SOFT_SHADOWS, c->soft_shadows ? "1" : "0");
-    snprintf(v, sizeof v, "%d", shadow_width_ok(c->shadow_width));
-    settings_set(s, S_SHADOW_SOFTNESS, v);
-    settings_set(s, S_DRAW_DISTANCE, k_drawdist_name[(c->draw_dist >= 0 && c->draw_dist <= 2) ? c->draw_dist : 0]);
-    settings_set(s, S_SNOW_LOOK, c->snow_look ? "ps2" : "original");
-    settings_set(s, S_WEATHER, c->weather ? "ps2" : "original");
-    settings_set(s, S_LIGHTMAP_SMOOTH, c->lightmap_smooth ? "1" : "0");
-    snprintf(v, sizeof v, "%d", render_scale_ok(c->render_scale));
-    settings_set(s, S_RENDER_SCALE, v);
-    settings_set(s, S_HD_HUD, c->hd_hud ? "1" : "0");
-    settings_set(s, S_HD_TEXTURES, c->hd_textures == LAUNCHER_HD_ON ? "on" : "off");
-    settings_set(s, S_HD_TEXTURES_MENUS, c->hd_menus ? "1" : "0");
-    settings_set(s, S_MENUS, aspect_menus_name(c->menus));
-    path_to_settings(s, S_HD_PACK_FOLDER, c->hd_path);
-    settings_set(s, S_BUTTON_STYLE, k_icons_name[(c->btn_icons >= 0 && c->btn_icons < N_ICONS) ? c->btn_icons : 0]);
-    settings_set(s, S_SAVE_BACKUP, c->save_backup ? "1" : "0");
-    settings_set(s, S_SMOOTH_MOTION, c->smooth_motion ? "1" : "0");
-    settings_set(s, S_SMOOTH_LEGS, c->smooth_legs ? "1" : "0");
-    settings_set(s, S_SMOOTH_SEAMS, c->smooth_seams ? "1" : "0");
-    settings_set(s, S_SAVE_PROFILE, c->unlock_all ? "unlockall" : "mine");
 }
 
 /* XBOX_FORK_INI (test runs): the options of a settings.ini (settings.h);
@@ -442,7 +380,6 @@ static void fork_set(char *line, size_t n, const char *name, const char *value,
 void launcher_fork_apply(const LauncherConfig *cfg, const char *source)
 {
     char line[2048 + MAX_PATH] = "Fork:      ", q[16], cap[16], rs[8], sw[8], hd[MAX_PATH];
-    int on = cfg->fidelity != 0;
     int smaa = (cfg->smaa >= 0 && cfg->smaa <= 4) ? cfg->smaa : 0;
 
     /* settings.ini may name the HD pack relative to the install root ("hd-pack") */
@@ -451,12 +388,14 @@ void launcher_fork_apply(const LauncherConfig *cfg, const char *source)
     fork_set(line, sizeof line, "XBOX_SMAA", smaa ? "1" : "0", source);
     /* the preset only means something with SMAA on */
     fork_set(line, sizeof line, "XBOX_SMAA_PRESET", smaa ? k_smaa_name[smaa] : NULL, source);
-    fork_set(line, sizeof line, "XBOX_FIX_CULLWIND",    (on && cfg->fix_cullwind)    ? "1" : "0", source);
-    fork_set(line, sizeof line, "XBOX_FIX_OCCLUSION",   (on && cfg->fix_occlusion)   ? "1" : "0", source);
-    fork_set(line, sizeof line, "XBOX_FIX_TEXPASSTHRU", (on && cfg->fix_texpassthru) ? "1" : "0", source);
-    fork_set(line, sizeof line, "XBOX_FIX_GAMMA",       (on && cfg->fix_gamma)       ? "1" : "0", source);
-    /* Performance, not fidelity -- independent of FidelityFixes. */
-    fork_set(line, sizeof line, "XBOX_FIX_KICKWAIT", cfg->fix_kickwait ? "1" : "0", source);
+    /* The fixes and the frames in between above 60 are always on (the code's
+     * default): never set, reported when a test run turns one off. */
+    fork_set(line, sizeof line, "XBOX_FIX_CULLWIND", NULL, NULL);
+    fork_set(line, sizeof line, "XBOX_FIX_OCCLUSION", NULL, NULL);
+    fork_set(line, sizeof line, "XBOX_FIX_TEXPASSTHRU", NULL, NULL);
+    fork_set(line, sizeof line, "XBOX_FIX_GAMMA", NULL, NULL);
+    fork_set(line, sizeof line, "XBOX_FIX_KICKWAIT", NULL, NULL);
+    fork_set(line, sizeof line, "XBOX_FPS_INTERP", NULL, NULL);
     snprintf(q, sizeof q, "%d", cfg->audio_queue);
     fork_set(line, sizeof line, "XBOX_AUDIO_QUEUE", q, source);
     fork_set(line, sizeof line, "XBOX_AUDIO_OUTPUT",
@@ -471,9 +410,8 @@ void launcher_fork_apply(const LauncherConfig *cfg, const char *source)
     /* the soft edge's width: only with soft shadows on; 100 = as first made */
     snprintf(sw, sizeof sw, "%d", shadow_width_ok(cfg->shadow_width));
     fork_set(line, sizeof line, "XBOX_SOFT_SHADOW_WIDTH", cfg->soft_shadows ? sw : NULL, source);
-    /* the save backup copy and the frames in between above 60 */
+    /* the save backup copy */
     fork_set(line, sizeof line, "XBOX_SAVE_BACKUP", cfg->save_backup ? "1" : "0", source);
-    fork_set(line, sizeof line, "XBOX_FPS_INTERP", cfg->smooth_motion ? "1" : "0", source);
     fork_set(line, sizeof line, "XBOX_FPS_SMOOTH_LEGS", cfg->smooth_legs ? "1" : "0", source);
     /* Smoother terrain seams: the settled set (blend 2 over 0.75 m, clamp 2); off = nothing set,
      * the terrain as the title draws it. Each variable keeps priority when already set. */
@@ -563,40 +501,9 @@ static void config_from_settings(LauncherConfig *c, const Settings *s)
     fork_from_settings(c, s);
 }
 
-/* The other way, onto the values read from the file, so what this window
- * does not show (the separate launcher's own settings, hidden ones) stays. */
-static void config_to_settings(Settings *s, const LauncherConfig *c)
-{
-    char v[32];
-    int w, h;
-
-    path_to_settings(s, S_DISC_IMAGE, c->iso);
-    settings_set(s, S_SAVE_FOLDER, c->hdd);
-    settings_set(s, S_ASPECT, launcher_aspect_name(c->aspect));
-    settings_set(s, S_FOV, aspect_fov_name(c->wide_fov));
-    if (c->hud_shape == HUD_SHAPE_XBOX) snprintf(v, sizeof v, "xbox");
-    else snprintf(v, sizeof v, "%d", hud_anchor_size_value(c->hud_size));
-    settings_set(s, S_RACE_HUD, v);
-    settings_set(s, S_DISPLAY_MODE, c->fullscreen ? "fullscreen" : "window");
-    /* Resolution=auto stays auto while the size is still the automatic one */
-    auto_resolution(c->aspect, c->fullscreen, &w, &h);
-    if (!(settings_get_resolution(s, S_RESOLUTION, NULL, NULL) == 0 && w == c->width && h == c->height)) {
-        snprintf(v, sizeof v, "%dx%d", c->width, c->height);
-        settings_set(s, S_RESOLUTION, v);
-    }
-    if (c->aniso) snprintf(v, sizeof v, "%d", c->aniso);
-    else snprintf(v, sizeof v, "off");
-    settings_set(s, S_TEX_FILTER, v);
-    settings_set(s, S_SHOW_FPS, c->show_fps ? "1" : "0");
-    settings_set(s, S_LOG_FILE, c->log_file ? "1" : "0");
-    settings_set(s, S_LAUNCHER_SOUNDS, c->menu_sounds <= 0 ? "off" : c->menu_sounds == 1 ? "low" : "medium");
-    settings_set(s, S_LAUNCHER_MUSIC, c->launcher_music ? "1" : "0");
-    controls_to_settings(&c->controls, s);
-    fork_to_settings(s, c);
-}
-
 /* "SSX Tricky.log", in the folder of settings.ini (the install root, or
- * Documents when it cannot be written). */
+ * Documents when it cannot be written). A hidden game's: logs\ghost-prep.log
+ * there, so the player's last game keeps its log. */
 void launcher_log_path(char *out, size_t out_sz)
 {
     char ini[MAX_PATH], exe[MAX_PATH], *slash, *name, *dot;
@@ -605,6 +512,12 @@ void launcher_log_path(char *out, size_t out_sz)
     slash = strrchr(ini, '\\');
     if (slash) slash[1] = '\0';
     else ini[0] = '\0';
+    if (d3d8_HostHidden()) {
+        snprintf(out, out_sz, "%slogs", ini);
+        CreateDirectoryA(out, NULL);
+        snprintf(out, out_sz, "%slogs\\ghost-prep.log", ini);
+        return;
+    }
     k = GetModuleFileNameA(NULL, exe, (DWORD)sizeof exe);
     if (k == 0 || k >= sizeof exe) snprintf(exe, sizeof exe, "SSX Tricky.exe");
     name = strrchr(exe, '\\');
@@ -840,8 +753,7 @@ void launcher_open_path(HWND owner, const char *path, BOOL folder)
     }
 }
 
-/* settings.ini as read at start (settings_load), for launcher_config_save:
- * what this window does not change is written back as it was. */
+/* settings.ini as read at start (settings_load). The game never writes it. */
 static Settings s_settings;
 
 /* What launcher_config_load printed, for the log file (opened after it). */
@@ -891,21 +803,6 @@ void launcher_config_log(void)
     fputs(s_settings_line, stdout);
     fputs(s_settings_deck, stdout);
     fputs(s_settings_ignored, stdout);
-}
-
-/* Written whole, with comments (settings_save), to settings.ini in the
- * install root, or in Documents\My Games\SSX Tricky when it cannot be
- * written (settings_locate). */
-BOOL launcher_config_save(const LauncherConfig *cfg)
-{
-    char u8[SETTINGS_VALUE_MAX];
-    int where = settings_locate(NULL, NULL, 1, u8, sizeof u8);
-    if (where == SETTINGS_AT_NONE) return FALSE;
-    config_to_settings(&s_settings, cfg);
-    if (!settings_save(&s_settings, u8)) return FALSE;
-    printf("Settings:  saved to %s%s\n", u8,
-           where == SETTINGS_AT_DOCUMENTS ? " (the game's folder cannot be written)" : "");
-    return TRUE;
 }
 
 /* ── Disc image check ──────────────────────────────────────────────── */

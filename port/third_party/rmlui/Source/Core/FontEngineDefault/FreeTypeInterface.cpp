@@ -464,6 +464,13 @@ static void GenerateMetrics(FT_Face ft_face, FontMetrics& metrics, float bitmap_
 	else
 		metrics.x_height = 0.5f * metrics.line_spacing;
 
+	// OpenTricky: the height of the capitals, for 'vertical-align: middle'.
+	index = FT_Get_Char_Index(ft_face, 'H');
+	if (index != 0 && FT_Load_Glyph(ft_face, index, 0) == 0)
+		metrics.cap_height = ft_face->glyph->metrics.height * bitmap_scaling_factor / float(1 << 6);
+	else
+		metrics.cap_height = metrics.ascent - metrics.descent;
+
 	FT_UInt ellipsis_index = FT_Get_Char_Index(ft_face, 0x2026);
 	metrics.has_ellipsis = (ellipsis_index != 0);
 }

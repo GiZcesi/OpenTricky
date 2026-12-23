@@ -1,6 +1,6 @@
 name: Idea
 description: Suggest an improvement or a new option.
-labels: [idea]
+labels: [enhancement]
 body:
   - type: markdown
     attributes:
@@ -16,8 +16,8 @@ body:
   - type: textarea
     id: xbox
     attributes:
-      label: How does the Xbox do it?
-      description: If it is about how the game looks or plays, how does the original console behave? A video link helps.
+      label: How does the original game do it?
+      description: If it is about how the game looks or plays, how does the original game behave? A video link helps.
   - type: input
     id: version
     attributes:

@@ -532,12 +532,6 @@ OtUpdateResult ot_update_check(const OtUpdateRequest &req)
     return res;
 }
 
-std::string ot_update_read_skip(const std::string &cache_file)
-{
-    Cache c;
-    return cache_read(cache_file, c) ? c.skip : "";
-}
-
 bool ot_update_write_skip(const std::string &cache_file, const std::string &version)
 {
     Cache c;

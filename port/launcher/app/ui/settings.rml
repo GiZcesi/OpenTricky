@@ -28,7 +28,7 @@
             <span class="stab" data-for="t : tabs" data-class-on="it_index == tab" data-attr-id="'tab' + it_index" data-event-click="set_tab(it_index)"><span class="t">{{t}}</span></span>
         </div>
 
-        <div class="rows" id="rows">
+        <div class="rows k-scr" id="rows">
             <div class="ininote" data-if="ini_note != ''">{{ini_note}}</div>
             <div data-for="r : rows"><div data-class-grp="r.is_group" data-class-row="!r.is_group" data-attr-rid="r.id"
                  data-attr-id="'r' + r.id" data-event-click="row_click(r.id)">
@@ -46,7 +46,7 @@
                 <div class="grp">MAPPING &#xB7; PS2 LAYOUT</div>
                 <div class="chead"><span class="h1">PS2 BUTTON</span><span class="h2">KEYBOARD</span><span class="h3">CONTROLLER</span></div>
                 <div data-for="c : ctls"><div class="crow">
-                    <span class="cib"><img class="ci" data-attr-src="c.icon"/></span><span class="cl">{{c.label}}</span>
+                    <span class="cib"><img class="ci" data-class-wide="c.k == 4 || c.k == 5" data-attr-src="c.icon"/></span><span class="cl">{{c.label}}</span>
                     <span class="cell ck" data-class-chg="c.kchg" data-attr-rid="2000 + c.k * 2" data-attr-id="'k' + c.k"
                           data-event-click="ctl_click(c.k, 0)">{{c.key}}</span>
                     <span class="cell cp" data-if="c.has_pad" data-class-chg="c.pchg" data-attr-rid="2001 + c.k * 2" data-attr-id="'c' + c.k"

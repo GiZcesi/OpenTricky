@@ -330,32 +330,44 @@ static uint8_t *refpack(const uint8_t *src, uint32_t n, uint32_t *out_len)
     return NULL;
 }
 
-/* One entry of a c0fb archive (24-bit big-endian offset and size per entry)
- * whose name ends with `suffix`, unpacked. */
-static uint8_t *c0fb_entry(const uint8_t *d, uint32_t n, const char *suffix, uint32_t *out_len)
+/* Where the entry of a c0fb archive (24-bit big-endian offset and size per
+ * entry) whose name ends with `suffix` is; `n` bytes of the archive from its
+ * start, its table at least. */
+static bool c0fb_find(const uint8_t *d, uint32_t n, const char *suffix, uint32_t *off, uint32_t *size)
 {
     uint32_t count, p = 6, i, sl = (uint32_t)strlen(suffix);
-    if (n < 6 || d[0] != 0xC0 || d[1] != 0xFB) return NULL;
+    if (n < 6 || d[0] != 0xC0 || d[1] != 0xFB) return false;
     count = (d[4] << 8) | d[5];
     for (i = 0; i < count; i++) {
-        uint32_t off, size, nl = 0;
+        uint32_t nl = 0;
         const char *name;
-        if (p + 7 > n) return NULL;
-        off = be24(d + p); size = be24(d + p + 3); p += 6;
+        if (p + 7 > n) return false;
+        *off = be24(d + p); *size = be24(d + p + 3); p += 6;
         name = (const char *)d + p;
         while (p + nl < n && name[nl]) nl++;
+        if (p + nl >= n) return false;                       /* the name cut by the end */
         p += nl + 1;
-        if (nl >= sl && ieq(name + nl - sl, suffix)) {
-            if (off > n || size > n - off) return NULL;
-            if (size > 2 && d[off + 1] == 0xFB) return refpack(d + off, size, out_len);
-            {
-                uint8_t *copy = (uint8_t *)malloc(size);
-                if (copy) { memcpy(copy, d + off, size); *out_len = size; }
-                return copy;
-            }
-        }
+        if (nl >= sl && ieq(name + nl - sl, suffix)) return true;
     }
-    return NULL;
+    return false;
+}
+
+/* An entry as stored (`size` bytes at `d`), unpacked. */
+static uint8_t *c0fb_unpack(const uint8_t *d, uint32_t size, uint32_t *out_len)
+{
+    uint8_t *copy;
+    if (size > 2 && d[1] == 0xFB) return refpack(d, size, out_len);
+    copy = (uint8_t *)malloc(size);
+    if (copy) { memcpy(copy, d, size); *out_len = size; }
+    return copy;
+}
+
+/* The entry of a c0fb archive whose name ends with `suffix`, unpacked. */
+static uint8_t *c0fb_entry(const uint8_t *d, uint32_t n, const char *suffix, uint32_t *out_len)
+{
+    uint32_t off, size;
+    if (!c0fb_find(d, n, suffix, &off, &size) || off > n || size > n - off) return NULL;
+    return c0fb_unpack(d + off, size, out_len);
 }
 
 /* The bytes of one entry of a BIGF archive on the disc (big-endian count,
@@ -509,9 +521,9 @@ uint8_t *ot_disc_read(OtDiscFile *f, const char *path, uint32_t *len)
     return f ? iso_file(&f->iso, path, 0, 0, len) : NULL;
 }
 
-/* One entry of an EA archive on the disc, unpacked (RefPack): BIGF archives
- * read only their table and the entry; c0fb ones are read whole (they are
- * small: char/mdlxbx.big is 3.8 MB). `name` is the entry's full name. */
+/* One entry of an EA archive on the disc, unpacked (RefPack): only the
+ * archive's table and the entry are read (a track's archive is up to 9.3 MB).
+ * `name` is the entry's full name. */
 uint8_t *ot_disc_archive_entry(OtDiscFile *f, const char *archive, const char *name, uint32_t *len)
 {
     uint8_t *head, *raw = NULL;
@@ -530,21 +542,29 @@ uint8_t *ot_disc_archive_entry(OtDiscFile *f, const char *archive, const char *n
         if (raw) *len = n;
         return raw;
     }
-    if (got >= 2 && head[0] == 0xC0 && head[1] == 0xFB) {
-        uint8_t *all;
+    if (got >= 4 && head[0] == 0xC0 && head[1] == 0xFB) {
+        uint32_t table = 4 + (((uint32_t)head[2] << 8) | head[3]), off, size;     /* its size follows the magic */
+        const char *b = strrchr(name, '/');
+        uint8_t *toc, *out;
         char suffix[160];
         free(head);
-        all = iso_file(&f->iso, archive, 0, 0, &got);
-        if (!all) return NULL;
-        /* c0fb_entry matches the end of a name: a '/' before the file name
+        /* c0fb_find matches the end of a name: a '/' before the file name
          * keeps "jp_body.mxf" from matching another rider. */
-        {
-            const char *b = strrchr(name, '/');
-            snprintf(suffix, sizeof suffix, "/%s", b ? b + 1 : name);
+        snprintf(suffix, sizeof suffix, "/%s", b ? b + 1 : name);
+        toc = iso_file(&f->iso, archive, 0, table, &got);
+        if (toc && c0fb_find(toc, got, suffix, &off, &size)) {
+            free(toc);
+            raw = size ? iso_file(&f->iso, archive, off, size, &n) : NULL;
+            out = raw && n == size ? c0fb_unpack(raw, n, len) : NULL;
+            free(raw);
+            return out;
         }
-        raw = c0fb_entry(all, got, suffix, len);
-        free(all);
-        return raw;
+        free(toc);
+        /* a table longer than it says: the whole archive */
+        raw = iso_file(&f->iso, archive, 0, 0, &got);
+        out = raw ? c0fb_entry(raw, got, suffix, len) : NULL;
+        free(raw);
+        return out;
     }
     free(head);
     return NULL;

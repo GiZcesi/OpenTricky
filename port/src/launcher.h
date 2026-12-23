@@ -39,15 +39,9 @@ typedef struct LauncherConfig {
      * launcher_fork_apply() as the XBOX_* variables the code already reads;
      * a variable already set in the environment wins. */
     int  smaa;            /* 0 off, 1..4 = low, medium, high, ultra (XBOX_SMAA, _PRESET) */
-    int  fidelity;        /* 1 = the Xbox fidelity fixes below (always, from settings.ini); 0 = all off */
-    int  fix_cullwind;    /* XBOX_FIX_CULLWIND, .ini only, default 1 */
-    int  fix_occlusion;   /* XBOX_FIX_OCCLUSION */
-    int  fix_texpassthru; /* XBOX_FIX_TEXPASSTHRU */
-    int  fix_gamma;       /* XBOX_FIX_GAMMA */
     int  audio_queue;     /* XBOX_AUDIO_QUEUE: 2..20 buffers of 5.33 ms, default 8 */
     int  audio_out;       /* XBOX_AUDIO_OUTPUT: 0 auto (5.1 when the device has the speakers,
                            * default), 1 stereo, 2 5.1 */
-    int  fix_kickwait;    /* XBOX_FIX_KICKWAIT: 1 = no wait on the WBC flush (default) */
     int  fps_cap;         /* XBOX_FPS_CAP: 60 (default), 120, 144, 240, -1 = unlimited,
                            * -2 = the monitor's refresh rate (XBOX_FPS_CAP=monitor) */
     int  sync;            /* XBOX_SYNC: 0 legacy (.ini only), 1 off, 2 vsync, 3 adaptive */
@@ -73,8 +67,6 @@ typedef struct LauncherConfig {
                            * type is detected), 1 Xbox modern, 2 PlayStation modern,
                            * 3 PS2 original (in a build without it: not offered, a saved one is Auto) */
     int  save_backup;     /* XBOX_SAVE_BACKUP: 1 = a copy of the previous save is kept (default) */
-    int  smooth_motion;   /* XBOX_FPS_INTERP: 1 = frames in between interpolated above 60 (default);
-                           * a hidden setting, for troubleshooting */
     int  smooth_legs;     /* XBOX_FPS_SMOOTH_LEGS: 1 = legs and board smoothed in a carve (display only;
                            * ADVANCED > SMOOTHING "Smoother legs in turns", default 1: on in Recommended,
                            * 0 in Original Xbox and Steam Deck) */
@@ -105,7 +97,7 @@ void launcher_enable_dpi_awareness(void);
 
 /* settings.ini as read at start (settings_locate), as an ANSI path. */
 void launcher_config_path(char *out, size_t out_sz);
-void launcher_log_path(char *out, size_t out_sz);     /* "<exe name>.log" beside settings.ini */
+void launcher_log_path(char *out, size_t out_sz);     /* "<exe name>.log" beside settings.ini; a hidden game's: logs\ghost-prep.log */
 /* Resolve the save folder setting to an absolute path (an empty setting is
  * automatic -- see launcher_save_kind), in UTF-8 for
  * xbox_path_init: the saves are opened through the wide file calls, so any
@@ -131,7 +123,8 @@ void launcher_resolve_path(const char *path, char *out, size_t out_sz);
 BOOL launcher_install_root_w(WCHAR *out, size_t n);
 /* A player's game of this install is running (a named mutex, settings.h
  * settings_instance_name): the launcher's PLAY says so instead of starting a
- * second one. Only a mark, kept until the game ends: never a reason to stop. */
+ * second one. Only a mark, kept until the game ends: never a reason to stop.
+ * A hidden game (XBOX_HIDDEN) makes none: the launcher closes its own. */
 void launcher_mark_running(void);
 /* Open a folder (created if missing) or a file in Explorer / its program. */
 void launcher_open_path(HWND owner, const char *path, BOOL folder);
@@ -151,8 +144,6 @@ void launcher_config_load(LauncherConfig *cfg);     /* the registry's defaults w
 /* The lines launcher_config_load printed (the file, how it was read, the
  * keys of the lines not used), again: for the log file, opened after them. */
 void launcher_config_log(void);
-/* Write settings.ini (beside the game, else in Documents); FALSE if neither can be written. */
-BOOL launcher_config_save(const LauncherConfig *cfg);
 
 /* Read only the fork options (the ones launcher_fork_apply sets)
  * of the settings.ini `ini` into cfg: the code's own defaults when there is

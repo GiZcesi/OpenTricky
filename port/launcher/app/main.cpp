@@ -12,7 +12,7 @@
  * launcher's folder, the install root where settings.ini and saves are;
  * the launcher hides while the game runs and comes back when it ends, with
  * the crash screen if the game left a report (CrashReports\).
- * "Skip launcher next time" starts the game at once; holding Shift (or
+ * "Skip launcher" starts the game at once; holding Shift (or
  * Back / Select on a controller) while the launcher starts shows it anyway.
  *
  * Command line (all optional; the test options are for the project's tools):
@@ -21,7 +21,7 @@
  *   --page home|settings
  *   --tab <0-5>         the settings tab
  *   --size WxH          window size in pixels (default 1280x800 x display scale)
- *   --no-skip           ignore "Skip launcher next time"
+ *   --no-skip           ignore "Skip launcher"
  *   --crash-test <dir>  show the crash screen for this report folder at start
  *   --report-dir <dir>  bug report zips there instead of the Desktop (with a trailing slash)
  *   --find-root <dir>   Find my disc image also looks there, as beside the launcher (tests)
@@ -51,6 +51,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdarg>
 #include <cmath>
 #include <cstdio>
@@ -63,6 +64,7 @@
 #include <mutex>
 #include <random>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -73,11 +75,13 @@
 
 #include "RmlUi_Platform_SDL.h"
 #include "RmlUi_Renderer_GL3.h"
+#include "ot_file_ask.h"
 #include "ot_pads.h"
 #include "ot_render.h"
 /* The default font engine's handle (its glyphs: the capitals' height, layout_tokens). */
 #include "../../third_party/rmlui/Source/Core/FontEngineDefault/FontFaceHandleDefault.h"
 #include "ot_util.h"
+#include "ot_words.h"
 #include "ot_update.h"
 #include "ot_install.h"
 #include "ot_playtime.h"
@@ -159,8 +163,11 @@ struct OtPages {
     bool (*script_hold)();                                 /* test scripts: the next step waits */
     bool (*script_step)(const std::string &a, const std::string &b);   /* a test step of its own */
     void (*bind)(Rml::DataModelConstructor &c);            /* its variables in the data model */
+    void (*layout)(float dp, std::vector<std::pair<std::string, std::string>> &tk);   /* its own sizes in whole pixels, with the launcher's (layout_tokens) */
     void (*log_line)(const char *line);                    /* each log line */
     void (*shutdown)();
+    bool (*file_dropped)(const std::string &path);         /* a file that is not a disc image, dropped while its page is shown; true: taken */
+    void (*stop_hidden)();                                 /* its own hidden games closed, at once (stop_hidden_games) */
 };
 OtPages g_pages;
 
@@ -347,6 +354,7 @@ struct App {
     double upd_t0 = 0;
 
     /* dialogs */
+    Rml::String asking;               /* the button whose file window is asked for or open (file_ask); "": none */
     Rml::String modal;                /* "", capture, conflict, crash, about, report_ask, restore_ask, notice */
     Rml::String restore_version;      /* restore_ask: the version Restore puts back */
     Rml::String cap_kind, cap_for, cap_now, cap_hint;
@@ -374,6 +382,10 @@ struct App {
 
     /* game process */
     SDL_Process *game = nullptr;
+    /* A game nobody watches (an extra page's work, the game's XBOX_HIDDEN): its window never shown, the launcher stays
+     * shown and keeps its controllers, its time not counted as played. Asked for the next play() by next_game_hidden,
+     * cleared at its end. */
+    bool game_hidden = false, next_game_hidden = false;
     SDL_Time launch_time = 0;
     bool skip_mode = false;           /* started by "Skip launcher": never shown unless a crash */
     bool shown = false;
@@ -391,6 +403,7 @@ struct App {
 App g;
 
 void rebuild_rows();
+bool no_activate();
 void update_help(int id);
 void update_preview(int id);
 Rml::ElementDocument *page_doc();
@@ -557,6 +570,15 @@ bool hd_pack_found(const std::string &folder)
     return found;
 }
 
+/* Started by RecompLauncher, which installs each release over this folder: no check and no update from here, whatever the settings
+ * say (two programs would replace the same files); a player who asks is sent there. */
+bool recomp_launcher()
+{
+    static const bool on = [] { const char *e = SDL_getenv("RECOMPLAUNCHER"); return e && !strcmp(e, "1"); }();
+    return on;
+}
+const char *const k_recomp_update = "Update OpenTricky from RecompLauncher.";
+
 /* The short line under a row when, with the other settings or this PC, its
  * value does not do what it says (or, for VSync Off, what it costs). Shown
  * only: the value stays as it is. */
@@ -613,7 +635,7 @@ std::string row_note(int id)
         /* the files the game ships (nv2a_hdtex.c, "The shipped HD HUD"); the game
          * also checks each one and keeps the original HUD for a damaged one */
         if (!settings_get_bool(g.set, S_HD_HUD)) return "";
-        for (const char *f : { "map1.dds", "map4.dds", "title.dds", "menu.dds" })
+        for (const char *f : { "map1.dds", "map4.dds" })
             if (!SDL_GetPathInfo((g.prog + "hd-hud/" + f).c_str(), nullptr))
                 return "The HD HUD files are missing: the original display is shown.";
         return "";
@@ -648,7 +670,7 @@ std::string ini_note_text(int status, int bad)
     }
 }
 
-/* No settings.ini yet: on a Steam Deck (under Proton) the launcher starts
+/* No settings.ini yet, or one that names no setting of the presets (settings_first_start): on a Steam Deck (under Proton) the launcher starts
  * from the Steam Deck preset instead of the defaults (settings.h), writes it
  * at once and says so above the settings rows, once. Elsewhere, nothing. */
 void first_start_preset()
@@ -730,6 +752,7 @@ std::string value_label(int id)
         return std::to_string(w) + " \xC3\x97 " + std::to_string(h);
     }
     case SETTING_PATH:
+        if (g.asking == d->key) return "Choosing\xE2\x80\xA6";
         if (!*v) return id == S_SAVE_FOLDER ? "Automatic \xC2\xB7 Choose\xE2\x80\xA6" : "Not set \xC2\xB7 Choose\xE2\x80\xA6";
         return (ot_file_name(v).empty() ? std::string(v) : ot_file_name(v)) + " \xC2\xB7 Change\xE2\x80\xA6";
     case SETTING_INT:
@@ -739,6 +762,7 @@ std::string value_label(int id)
     }
 }
 
+void rebuild_ctls();
 void update_settings_changed();
 void update_action(const std::string &a);
 void update_start(bool manual = false);
@@ -805,6 +829,7 @@ void step_value(int id, int dir)
      * so it is written at Save like any setting. */
     if (id == S_ASPECT && !resolution_matches_shape()) settings_set(g.set, S_RESOLUTION, "auto");
     settings_changed(id);
+    if (id == S_BUTTON_STYLE) rebuild_ctls();
     g.note_in_view = id;   /* a note the new value brings under the row is seen, not left below the list's edge */
 }
 
@@ -931,8 +956,12 @@ void dialog_chosen(int id, const std::string &path)
     g_dialog_path = path;
 }
 
+void file_ask_poll();
+void disc_search_poll();
 void dialog_poll()
 {
+    file_ask_poll();
+    disc_search_poll();
     int id;
     std::string path;
     {
@@ -950,23 +979,133 @@ void dialog_poll()
     settings_changed(id);
 }
 
-void choose_path(int id)
+/* ── The file and folder windows ─────────────────────────────────── */
+
+/* The launcher's file and folder windows all open here, one at a time (ot_file_ask.h). SDL runs each on a thread of
+ * its own, owned by the launcher's window: Windows takes the mouse and the keyboard from the launcher once it shows it,
+ * not before, and never the controller. So from the press to the answer the launcher takes no press (file_ask_input),
+ * draws and lives on, and says it on the button pressed (`asking`, the name given by the caller). */
+struct FileWindow {
+    OtFileAsk one;
+    unsigned number = 0;                            /* the one asked for */
+    std::function<void(const std::string &)> then;
+    double t0 = 0, closing = 0;
+};
+FileWindow g_filewin;
+
+struct FileAskFor {
+    const char *name = "";                          /* the button, for the pages: "disc", "design"... */
+    bool folder = false;
+    const SDL_DialogFileFilter *filter = nullptr;   /* one, kept by the caller */
+    std::string start;                              /* the folder it opens on, its last separator with it; "" Windows' own choice */
+};
+
+#ifdef _WIN32
+/* The window itself, once Windows shows it. */
+HWND file_window()
 {
-    static int s_id;
-    s_id = id;
-    auto done = [](void *, const char *const *list, int) {
-        if (!list || !list[0]) return;
-        dialog_chosen(s_id, list[0]);
-        SDL_Event ev{};                       /* wakes the main loop (SDL_PushEvent is thread-safe) */
+    struct Find { HWND owner, found; };
+    Find f{ (HWND)SDL_GetPointerProperty(SDL_GetWindowProperties(g.window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr), nullptr };
+    if (!f.owner) return nullptr;
+    EnumWindows([](HWND h, LPARAM l) -> BOOL {
+        Find *f = (Find *)l;
+        if (GetWindow(h, GW_OWNER) != f->owner || !IsWindowVisible(h)) return TRUE;
+        f->found = h;
+        return FALSE;
+    }, (LPARAM)&f);
+    return f.found;
+}
+#endif
+
+bool file_ask_open() { return g_filewin.one.open(); }
+bool disc_search_on();
+
+/* The window open brought to the front (one that does not answer is left alone: it would hold the launcher too; one a race
+ * takes the place of stays behind the game). */
+void file_ask_front()
+{
+#ifdef _WIN32
+    HWND w = g_filewin.one.unwanted() ? nullptr : file_window();
+    if (!w || no_activate() || IsHungAppWindow(w)) return;
+    SetForegroundWindow(GetLastActivePopup(w));
+#endif
+}
+
+void asking_set(const std::string &name)
+{
+    g.asking = name;
+    if (g.model) g.model.DirtyVariable("asking");
+    if (g.page == "settings") rebuild_rows();        /* a folder's row says it in its value */
+}
+
+/* Asks for a file or a folder; `then` gets its path, in the main loop (nothing chosen: not called). False: one is
+ * already open, brought to the front. */
+bool file_ask(const FileAskFor &f, std::function<void(const std::string &)> then)
+{
+    const unsigned n = g_filewin.one.begin();
+    if (!n) {
+        file_ask_front();
+        return false;
+    }
+    g_filewin.number = n;
+    g_filewin.then = std::move(then);
+    g_filewin.t0 = now_ms();
+    g_filewin.closing = 0;
+    asking_set(f.name);
+    otlog("file window: asked for (%s)", f.name);
+    auto done = [](void *id, const char *const *list, int) {
+        g_filewin.one.answer((unsigned)(uintptr_t)id, list ? list[0] : nullptr);
+        SDL_Event ev{};                              /* wakes the main loop (SDL_PushEvent is thread-safe) */
         ev.type = SDL_EVENT_USER;
         SDL_PushEvent(&ev);
     };
-    if (id == S_DISC_IMAGE) {
-        static const SDL_DialogFileFilter f[] = { { "Xbox disc image (.iso, .xiso)", "iso;xiso" } };
-        SDL_ShowOpenFileDialog(done, nullptr, g.window, f, 1, nullptr, false);
-    } else if (settings_def(id)->type == SETTING_PATH) {
-        SDL_ShowOpenFolderDialog(done, nullptr, g.window, nullptr, false);
+    void *id = (void *)(uintptr_t)n;
+    const char *start = f.start.empty() ? nullptr : f.start.c_str();
+    if (f.folder) SDL_ShowOpenFolderDialog(done, id, g.window, start, false);
+    else SDL_ShowOpenFileDialog(done, id, g.window, f.filter, f.filter ? 1 : 0, start, false);
+    return true;
+}
+
+/* Each loop: the answer handed over. A window not wanted any more (a race started) is closed, as its Cancel does, as
+ * soon as Windows has shown it. */
+void file_ask_poll()
+{
+    std::string path;
+    if (g_filewin.one.take(path)) {
+        std::function<void(const std::string &)> then = std::move(g_filewin.then);
+        g_filewin.then = nullptr;
+        otlog("file window: over after %.0f ms (%s)", now_ms() - g_filewin.t0, path.empty() ? "nothing chosen" : ot_file_name(path).c_str());
+        asking_set(disc_search_on() ? "disc" : "");
+        if (!path.empty() && then) then(path);
+        return;
     }
+#ifdef _WIN32
+    if (g_filewin.one.unwanted() && now_ms() >= g_filewin.closing) {
+        g_filewin.closing = now_ms() + 250;
+        if (HWND w = file_window()) PostMessageW(GetLastActivePopup(w), WM_CLOSE, 0, 0);
+    }
+#endif
+}
+
+/* A press while the window is asked for or open: not the launcher's; a controller's brings the window to the front. */
+bool file_ask_input(const SDL_Event &ev)
+{
+    if (!file_ask_open()) return false;
+    switch (ev.type) {
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN: file_ask_front(); return true;
+    case SDL_EVENT_KEY_DOWN: case SDL_EVENT_TEXT_INPUT: case SDL_EVENT_MOUSE_BUTTON_DOWN: case SDL_EVENT_MOUSE_WHEEL: return true;
+    default: return false;
+    }
+}
+
+void choose_path(int id)
+{
+    static const SDL_DialogFileFilter iso[] = { { "Xbox disc image (.iso, .xiso)", "iso;xiso" } };
+    FileAskFor f;
+    if (id == S_DISC_IMAGE) { f.name = "disc"; f.filter = iso; }
+    else if (settings_def(id)->type == SETTING_PATH) { f.name = settings_def(id)->key; f.folder = true; }
+    else return;
+    file_ask(f, [id](const std::string &path) { dialog_chosen(id, path); });
 }
 
 /* ── Find my disc image ──────────────────────────────────────────── */
@@ -975,16 +1114,17 @@ OtDiscCheck disc_check(const std::string &iso, bool *other_build, bool *bad_path
 
 /* The .iso / .xiso files under `dir` (with its trailing separator), `depth`
  * folder levels deep (0: that folder only), dot folders skipped; `seen`
- * caps the entries looked at. */
-void find_iso_files(const std::string &dir, int depth, int &seen, std::vector<std::string> &out)
+ * caps the entries looked at; `stop`: the launcher closes. */
+void find_iso_files(const std::string &dir, int depth, int &seen, std::vector<std::string> &out, const std::atomic<bool> &stop)
 {
     struct Ctx {
         int depth, *seen;
         std::vector<std::string> *out, sub;
-    } c{ depth, &seen, &out, {} };
+        const std::atomic<bool> *stop;
+    } c{ depth, &seen, &out, {}, &stop };
     SDL_EnumerateDirectory(dir.c_str(), [](void *u, const char *d, const char *name) -> SDL_EnumerationResult {
         Ctx *c = (Ctx *)u;
-        if (++*c->seen > 20000 || c->out->size() >= 64) return SDL_ENUM_SUCCESS;
+        if (*c->stop || ++*c->seen > 20000 || c->out->size() >= 64) return SDL_ENUM_SUCCESS;
         if (name[0] == '.' || name[0] == '$') return SDL_ENUM_CONTINUE;
         std::string p = std::string(d) + name;
         SDL_PathInfo pi;
@@ -993,7 +1133,7 @@ void find_iso_files(const std::string &dir, int depth, int &seen, std::vector<st
         else if (pi.type == SDL_PATHTYPE_FILE && (ends_with_ci(p, ".iso") || ends_with_ci(p, ".xiso"))) c->out->push_back(p);
         return SDL_ENUM_CONTINUE;
     }, &c);
-    for (const std::string &sd : c.sub) find_iso_files(sd, depth - 1, seen, out);
+    for (const std::string &sd : c.sub) find_iso_files(sd, depth - 1, seen, out, stop);
 }
 
 /* Under Wine (Proton, a Steam Deck), the Linux side through Z:\: each home
@@ -1021,26 +1161,47 @@ void wine_roots(std::vector<std::pair<std::string, int>> &roots)
  * folder down), in Downloads, Desktop and Documents (two folders down), and
  * under Wine in the Linux home folders and on the SD card. `beside_only`:
  * beside the launcher only (the choice at start). */
-std::vector<DiscFound> find_discs(bool beside_only)
+struct DiscSearch {
+    std::vector<std::pair<std::string, int>> roots;
+    std::string cur;                  /* the disc image chosen now */
+    std::vector<DiscFound> found;
+    std::string said;                 /* for the log */
+    std::atomic<bool> stop{ false }, done{ false };
+    /* choose_disc's, on a thread of its own */
+    bool on = false, wanted = false;
+    std::string page;
+    std::thread th;
+};
+
+void disc_search_roots(DiscSearch &s, bool beside_only)
 {
-    double t0 = now_ms();
-    std::vector<std::pair<std::string, int>> roots = { { g.base, 1 } };
+    std::vector<std::pair<std::string, int>> &roots = s.roots;
+    roots = { { g.base, 1 } };
+    s.cur = g.iso;
     if (!g.find_root.empty()) roots.push_back({ g.find_root, 1 });    /* tests */
     if (!beside_only) {
         for (SDL_Folder f : { SDL_FOLDER_DOWNLOADS, SDL_FOLDER_DESKTOP, SDL_FOLDER_DOCUMENTS })
             if (const char *p = SDL_GetUserFolder(f)) roots.push_back({ p, 2 });
         wine_roots(roots);
     }
+}
+
+/* The search itself: nothing of the launcher's state (choose_disc runs it beside the window). */
+void disc_search_run(DiscSearch &s)
+{
+    const double t0 = now_ms();
     std::vector<std::string> files, keys;
     int seen = 0, wrong = 0;
-    for (const auto &r : roots) find_iso_files(r.first, r.second, seen, files);
-    std::vector<DiscFound> out;
+    for (const auto &r : s.roots) find_iso_files(r.first, r.second, seen, files, s.stop);
+    std::vector<DiscFound> &out = s.found;
+    out.clear();
     auto path_key = [](std::string k) {          /* one spelling of a path: lower case, backslashes */
         for (char &ch : k) ch = ch == '/' ? '\\' : (char)tolower((unsigned char)ch);
         return k;
     };
-    const std::string cur = path_key(g.iso);
+    const std::string cur = path_key(s.cur);
     for (const std::string &f : files) {
+        if (s.stop) break;
         std::string key = path_key(f);
         if (std::find(keys.begin(), keys.end(), key) != keys.end()) continue;   /* a folder reached twice */
         keys.push_back(key);
@@ -1053,17 +1214,64 @@ std::vector<DiscFound> find_discs(bool beside_only)
         d.cur = key == cur;
         out.push_back(d);
     }
-    otlog("find discs: %d folder(s), %d entries, %d .iso, %d SSX Tricky (USA), %d other (%.1f ms)", (int)roots.size(), seen,
-          (int)keys.size(), (int)out.size(), wrong, now_ms() - t0);
-    return out;
+    char b[200];
+    snprintf(b, sizeof b, "find discs: %d folder(s), %d entries, %d .iso, %d SSX Tricky (USA), %d other (%.1f ms)", (int)s.roots.size(), seen,
+             (int)keys.size(), (int)out.size(), wrong, now_ms() - t0);
+    s.said = b;
+}
+
+std::vector<DiscFound> find_discs(bool beside_only)
+{
+    DiscSearch s;
+    disc_search_roots(s, beside_only);
+    disc_search_run(s);
+    otlog("%s", s.said.c_str());
+    return s.found;
 }
 
 /* The disc pill and the disc panel: the disc images found, as buttons (a
  * controller is enough), or the file dialog at once when none is found.
- * Browse... in the list opens the file dialog. */
+ * Browse... in the list opens the file dialog. The folders are looked through beside the window (full ones, or a slow
+ * disk, take seconds): the label says it meanwhile. */
+DiscSearch g_disc_search;
+bool disc_search_on() { return g_disc_search.on; }
+
 void choose_disc()
 {
-    g.disc_found = find_discs(false);
+    DiscSearch &s = g_disc_search;
+    if (s.on) return;
+    if (file_ask_open()) { file_ask_front(); return; }
+    disc_search_roots(s, false);
+    s.page = g.page;
+    s.done = false;
+    s.on = s.wanted = true;
+    asking_set("disc");
+    auto run = [&s]() {
+        disc_search_run(s);
+        s.done = true;
+        SDL_Event ev{};                               /* wakes the main loop */
+        ev.type = SDL_EVENT_USER;
+        SDL_PushEvent(&ev);
+    };
+    try {
+        s.th = std::thread(run);
+    } catch (const std::system_error &) {             /* no thread to be had: here */
+        run();
+    }
+}
+
+/* Its end, in the main loop. Another page, another window or a game by then: nothing opens over it. */
+void disc_search_poll()
+{
+    DiscSearch &s = g_disc_search;
+    if (!s.on || !s.done) return;
+    if (s.th.joinable()) s.th.join();
+    s.on = false;
+    otlog("%s", s.said.c_str());
+    if (file_ask_open()) return;
+    asking_set("");
+    if (!s.wanted || g.page != s.page || !g.modal.empty()) return;
+    g.disc_found = s.found;
     if (g.disc_found.empty()) {
         choose_path(S_DISC_IMAGE);
         return;
@@ -1095,6 +1303,7 @@ void file_dropped(const std::string &path)
         set_disc(path);
         return;
     }
+    if (g_pages.file_dropped && g_pages.file_dropped(path)) return;
     otlog("dropped: %s is not a disc image (.iso, .xiso)", ot_file_name(path).c_str());
     if (!g.modal.empty() && g.modal != "discs") return;
     g.notice_kick = "DISC IMAGE";
@@ -1384,6 +1593,14 @@ void rebuild_rows()
             g.rows.push_back(h);
             group = d->group;
         }
+        if (recomp_launcher() && (id == S_CHECK_UPDATES || id == S_UPDATE_CHANNEL)) {
+            if (id == S_CHECK_UPDATES) {         /* the version, and where its updates come from, in place of two settings without effect */
+                add_action_row(A_CHECK_UPDATES, "Updates", update_row_value().c_str(), "");
+                g.rows.back().plain = true;
+                g.rows.back().note = k_recomp_update;
+            }
+            continue;
+        }
         Row r;
         r.id = id;
         r.label = d->label;
@@ -1434,7 +1651,7 @@ void set_help(const char *title, const std::string &text, const std::string &ext
 void dirty_help()
 {
     if (!g.model) return;
-    for (const char *v : { "help_title", "help_text", "help_extra", "help_pending", "prev_src",
+    for (const char *v : { "help_title", "help_text", "help_extra", "prev_src",
                            "prev_old", "prev_label" })
         g.model.DirtyVariable(v);
 }
@@ -1446,7 +1663,8 @@ void dirty_help()
  * without it there is no picture and no empty place. A value without its
  * own picture shows the nearest value's, and none at all shows nothing. */
 const int k_preview_ids[] = { S_RENDER_SCALE, S_TEX_FILTER, S_SMAA, S_SOFT_SHADOWS, S_SHADOW_SOFTNESS, S_DRAW_DISTANCE,
-                              S_LIGHTMAP_SMOOTH, S_SNOW_LOOK, S_WEATHER, S_HD_HUD };
+                              S_LIGHTMAP_SMOOTH, S_SNOW_LOOK, S_WEATHER, S_HD_HUD,
+};
 
 bool previews_allowed() { return g.have_assets && g.disc.status == OT_DISC_OK; }
 
@@ -1559,7 +1777,7 @@ void update_help(int id)
         dirty_help();
         return;
     case A_CHECK_UPDATES:
-        set_help("Updates", "Looks for a new version now (Check now), even when automatic checks are off.", "");
+        set_help("Updates", recomp_launcher() ? k_recomp_update : "Looks for a new version now (Check now), even when automatic checks are off.", "");
         dirty_help();
         return;
     case A_RESTORE:
@@ -1602,6 +1820,10 @@ void set_tab(int t)
 
 /* ── Theme, disc, documents ──────────────────────────────────────── */
 
+/* The figures of the long lists (kit.rcss, .k-fig): true, the display face; false, the text's, in bold. */
+constexpr bool FIGS_GAME = true;
+constexpr float FIGS_SIZE = FIGS_GAME ? 18.5f : 15.0f;
+
 void apply_theme_tokens()
 {
     auto &t = g.theme;
@@ -1619,6 +1841,9 @@ void apply_theme_tokens()
     g.files.tokens["$display$"] = g.bullet ? "Bullet SmallCaps" : "Exo 2";
     g.files.tokens["$display_style$"] = g.bullet ? "normal" : "italic";
     g.files.tokens["$display_weight$"] = g.bullet ? "normal" : "900";
+    g.files.tokens["$figs$"] = FIGS_GAME ? g.files.tokens["$display$"] : Rml::String("Inter");
+    g.files.tokens["$figs_style$"] = FIGS_GAME ? g.files.tokens["$display_style$"] : Rml::String("normal");
+    g.files.tokens["$figs_weight$"] = FIGS_GAME ? g.files.tokens["$display_weight$"] : Rml::String("700");
 }
 
 void pick_theme()
@@ -1651,6 +1876,16 @@ bool drawn_size(const std::string &src, int &w, int &h)
         }
     }
     return false;
+}
+
+/* A track's plate that is not the one chosen ("badge/<card>/dim<n>"): most of its colour gone, so that the chosen one alone is lit. */
+void card_dim(OtPixels &p)
+{
+    for (size_t i = 0; i + 3 < p.rgba.size(); i += 4) {
+        const float y = 0.299f * p.rgba[i] + 0.587f * p.rgba[i + 1] + 0.114f * p.rgba[i + 2];
+        const float to[3] = { y * 0.92f, y * 0.97f, y * 1.12f };      /* towards the page's night blue */
+        for (int k = 0; k < 3; k++) p.rgba[i + k] = (unsigned char)std::clamp(to[k] + (p.rgba[i + k] - to[k]) * 0.38f, 0.0f, 255.0f);
+    }
 }
 
 /* The pictures made at the size they are drawn (make_texture): made again at a new scale. */
@@ -1703,7 +1938,11 @@ bool make_texture(const std::string &name, OtPixels &out)
     int dw = 0, dh = 0;
     bool sized = sized_picture(name) && drawn_size("ot:" + name, dw, dh);
     if (kind == "icon") return ot_draw_icon(name.substr(5), sized ? dw : 48, out);
-    if (kind == "chamfer") return ot_draw_chamfer(out);
+    if (kind == "chamfer") {
+        unsigned fill = 0, edge = 0;            /* "chamfer/<fill>/<edge>": a dialog's frame */
+        if (sscanf(name.c_str(), "chamfer/%8x/%8x", &fill, &edge) == 2) return ot_draw_chamfer_edge(fill, edge, out);
+        return ot_draw_chamfer(out);
+    }
     if (kind == "prev") return load_preview(name.substr(5), sized ? dw : 0, sized ? dh : 0, out);
     if (kind == "bg") {
         OtTheme t;
@@ -1734,6 +1973,7 @@ bool make_texture(const std::string &name, OtPixels &out)
     if (!ok) return false;
     image_to_pixels(im, out);
     ot_image_free(&im);
+    if (kind == "badge" && name.find("/dim") != std::string::npos) card_dim(out);
     return true;
 }
 
@@ -1854,7 +2094,7 @@ void load_disc()
         g.disc_state = "bad"; g.disc_title = "Not found"; g.disc_note = "Locate\xE2\x80\xA6";
         g.disc_kicker = "DISC IMAGE";
         g.disc_head = "WE CAN'T FIND YOUR DISC IMAGE";
-        g.disc_text = "It was moved, renamed, or the drive is not connected.";
+        g.disc_text = "It was moved, renamed, or the drive isn't connected.";
         g.disc_drop1 = "Locate it again";
         g.disc_path.clear();                    /* the old path tells the player nothing new: not shown */
         g.disc_drop2 = "or drop the disc image here";
@@ -2011,6 +2251,9 @@ static int line_ink(int in, const char *family, int weight, int size, OtFm f, co
     return 2 * base - f.a + f.d;
 }
 
+/* A role's size (tokens.rcss, --g- and --t-) in whole pixels: 12 at least (capitals of 9 pixels), in a small window too. */
+static int type_px(float v, float dp) { return std::max(12, (int)std::lround(v * dp)); }
+
 static void layout_tokens(float dp, std::vector<std::pair<std::string, std::string>> &tk)
 {
     auto px = [dp](float v) { return (int)std::lround(v * dp); };
@@ -2021,19 +2264,27 @@ static void layout_tokens(float dp, std::vector<std::pair<std::string, std::stri
     /* Type: sizes and spacings. */
     static const struct { const char *name; float dp; } fs[] = {
         { "--fs-xs", 9 }, { "--fs-s", 11 }, { "--fs-m", 12 }, { "--fs-body", 13.5f }, { "--fs-l", 14 }, { "--fs-h", 19 },
-        { "--fs-d1", 26 }, { "--fs-d2", 40 }, { "--fs-d3", 30 }, { "--fs-d4", 44 }, { "--fs-d5", 82 }, { "--fs-btn-d", 20 } };
+        { "--fs-d1", 26 }, { "--fs-d2", 40 }, { "--fs-d3", 30 }, { "--fs-d4", 44 }, { "--fs-d5", 82 }, { "--fs-btn-d", 20 } };   /* the launcher's own pages (tokens.rcss) */
     int size[12];
     for (int i = 0; i < 12; i++) {
         size[i] = std::max(10, px(fs[i].dp));
         put(fs[i].name, size[i]);
     }
     const int s_xs = size[0], s_s = size[1], s_m = size[2], s_body = size[3], s_l = size[4], s_d4 = size[9], s_btn = size[11];
+    /* Type by role: what each is for is in tokens.rcss. */
+    static const struct { const char *name; float dp; } roles[] = {
+        { "--g-page", 29.5f }, { "--g-box", 24 }, { "--g-name", 24 }, { "--g-fig1", 115.5f }, { "--g-fig2", 55 }, { "--g-fig3", 29.5f }, { "--g-feast", 38 },
+        { "--g-fig4", 18.5f }, { "--g-fig5", 18.5f }, { "--g-place", 18.5f }, { "--g-val", 18.5f }, { "--figs-size", FIGS_SIZE }, { "--g-rank", 18.5f },
+        { "--t-name", 13.5f }, { "--t-name-b", 13.5f }, { "--t-name-n", 13.5f }, { "--t-place", 13.5f }, { "--t-val", 13.5f },
+        { "--t-text", 12 }, { "--t-text-b", 12 }, { "--t-code", 13.5f }, { "--t-block", 10.5f }, { "--t-view", 12 },
+        { "--t-lbl", 10.5f }, { "--t-key", 10.5f }, { "--t-tag", 9 } };
+    for (auto &r : roles) put(r.name, type_px(r.dp, dp));
     static const struct { const char *name, *back; float dp; } ls[] = {
-        { "--ls-xs", "--ls-xs-back", 1.4f }, { "--ls-grp", "--ls-grp-back", 1.8f }, { "--ls-s", "--ls-s-back", 1.6f },
-        { "--ls-m", "--ls-m-back", 2 }, { "--ls-pri", "--ls-pri-back", 1.5f }, { "--ls-play", "--ls-play-back", 3 } };
-    for (auto &l : ls) {   /* and its negative: the space after the last letter given back (centred labels) */
+        { "--ls-xs", "--ls-xs-back", 1.4f }, { "--ls-grp", nullptr, 1.8f }, { "--ls-s", "--ls-s-back", 1.6f },
+        { "--ls-m", "--ls-m-back", 2 }, { "--ls-pri", "--ls-pri-back", 1.5f }, { "--ls-play", nullptr, 3 } };
+    for (auto &l : ls) {   /* and its negative, where one is used: the space after the last letter given back (centred labels) */
         put(l.name, px(l.dp));
-        put(l.back, -px(l.dp));
+        if (l.back) put(l.back, -px(l.dp));
     }
 
     const char *disp = g.bullet ? "Bullet SmallCaps" : "Exo 2";
@@ -2042,7 +2293,16 @@ static void layout_tokens(float dp, std::vector<std::pair<std::string, std::stri
                m4 = font_metrics("Inter", 400, s_m), m6 = font_metrics("Inter", 600, s_m), b4 = font_metrics("Inter", 400, s_body),
                b6 = font_metrics("Inter", 600, s_body), b7 = font_metrics("Inter", 700, s_body), l4 = font_metrics("Inter", 400, s_l),
                btn = font_metrics(disp, dw, s_btn), d4 = font_metrics(disp, dw, s_d4);
+    /* the game's face inside a sentence (a place before a track's name): its capitals as high as the sentence's */
+    {
+        const int cap = font_metrics("Inter", 700, type_px(13.5f, dp)).c;
+        int up = 0, down = 0;
+        int s = 2 * cap;
+        while (s < 6 * cap && ink_rows(disp, dw, s, "1ST", &up, &down) && up < cap) s++;
+        put("--g-said", s);
+    }
     const int b = std::max(1, px(1));   /* a 1 dp outline as RmlUi draws it */
+    put("--l1", std::max(1, (int)dp)); put("--l1-back", -std::max(1, (int)dp)); put("--l2", std::max(2, px(2)));   /* the lines: a box of 1 dp gave 0, 1 or 2 pixels by its place */
     int o;
 
     /* The status labels (32 dp) and their small button (22 dp), the button centred. The two labels of the
@@ -2129,7 +2389,7 @@ static void layout_tokens(float dp, std::vector<std::pair<std::string, std::stri
     put("--h-sic", sic); put("--lh-sic", line_in(sic - 2 * b, s8)); put("--m-sic", (step - sic) / 2);
     /* A dialog's buttons (34 dp) and the update buttons of What's new (36 dp, no outline). */
     const int mb = px(34);
-    put("--h-mbtn", mb); put("--lh-mbtn", line_in(mb - 2 * b, s7)); put("--lh-mbtn-pri", line_in(mb - 2 * b, btn));
+    put("--h-mbtn", mb); put("--lh-mbtn", line_in(mb - 2 * b, s7)); put("--lh-mbtn-pri", line_ink(mb - 2 * b, disp, dw, s_btn, btn, "BROWSE"));
     const int ub = px(36);
     put("--h-ubtn", ub); put("--lh-ubtn", line_in(ub, s7));
 
@@ -2152,6 +2412,72 @@ static void layout_tokens(float dp, std::vector<std::pair<std::string, std::stri
     char dx[32];
     snprintf(dx, sizeof dx, "%.1fpx", -btn.o / 2.0f);
     tk.emplace_back("--dx-pri", dx);
+
+    /* The kit's plates (kit.rcss): each its height, the size of its word, the line that puts the word's capitals in the middle of
+     * what the plate's edges leave, and its side margins. A plate leans by 10 degrees around its middle: each end goes past its
+     * box by half of its height x tan 10, which the margins give back (a plate placed on a column ends on its two edges). */
+    const struct { const char *h, *lh, *fs, *m; float high, word; bool face; } plates[] = {
+        { "--h-kmain", "--lh-kmain", "--fs-kmain", "--m-kmain", 56, 24, true },
+        { "--h-kbtn", "--lh-kbtn", "--fs-kbtn", "--m-kbtn", 40, 12, false },
+        { "--h-ksm", "--lh-ksm", "--fs-ksm", "--m-ksm", 30, 10.5f, false } };
+    /* the height nearest to `v` dp with the parity of `in`: the word's capitals in the middle to the pixel */
+    auto near_fit = [&px, dp](float v, int in) { const int h = px(v); return (in - h) & 1 ? h + ((float)h > v * dp ? -1 : 1) : h; };
+    for (auto &p : plates) {
+        const int fz = type_px(p.word, dp);
+        const OtFm f = p.face ? font_metrics(disp, dw, fz) : font_metrics("Inter", 700, fz);
+        const int h = near_fit(p.high, f.c);
+        put(p.fs, fz); put(p.h, h); put(p.lh, line_in(h - 2 * b, f));
+        snprintf(dx, sizeof dx, "%.2fpx", h * 0.176327f / 2);
+        tk.emplace_back(p.m, dx);
+        if (&p != plates) continue;
+        /* a steel plate as high as the main one, beside it: its word's size the nearest whose capitals have its middle */
+        const int tz = type_px(12, dp);
+        put("--fs-ktall", tz); put("--lh-ktall", line_in(h - 2 * b, font_metrics("Inter", 700, tz)));
+        /* two lines on it: the word's middle 21 dp from its top, a few small words' 19 dp from its foot */
+        const int uz = type_px(9, dp);
+        const OtFm u = font_metrics("Inter", 800, uz);
+        const int hw = near_fit(40, f.c), hu = near_fit(36, u.c);
+        put("--lh-kbg", line_in(near_fit(40, font_metrics("Inter", 700, type_px(12, dp)).c) - 2 * b, f));   /* the same word on a plate of the others (a dialog's main one) */
+        put("--h-kword", hw); put("--lh-kword", line_in(hw, f));
+        put("--fs-ksub", uz); put("--h-ksub", hu); put("--lh-ksub", line_in(hu, u));
+    }
+    /* a small plate in the middle of the footer, beside a main one */
+    const int hs = near_fit(30, font_metrics("Inter", 700, type_px(10.5f, dp)).c);
+    put("--m-fsm", (foot - hs) / 2); put("--m-ktwo", (near_fit(56, font_metrics(disp, dw, type_px(24, dp)).c) - hs) / 2);
+    /* Its lines of settings (37 dp; 41, where the page has the room): the label and the value each in the middle of the line. */
+    const OtFm lk = font_metrics("Inter", 700, type_px(10.5f, dp)), lv = font_metrics("Inter", 700, type_px(13.5f, dp));
+    for (const bool big : { false, true }) {
+        const int h = big ? near_fit(41.2f, lv.c) : px(37);   /* 50 px at 1920 x 1080: the one step of every table */
+        const std::string n = big ? "l" : "";
+        if (!big) for (int k : { 2, 4, 8 }) put(("--kln-x" + std::to_string(k)).c_str(), k * h);   /* several of them: two columns on one grid */
+        put(("--h-kln" + n).c_str(), h); put(("--lh-kln" + n + "k").c_str(), line_in(h, lk)); put(("--lh-kln" + n + "v").c_str(), line_in(h, lv));
+    }
+    /* Its views (30 dp): words over a line. */
+    const OtFm m7 = font_metrics("Inter", 700, type_px(12, dp));
+    const int vw = near_fit(30, m7.c);
+    put("--h-kvw", vw); put("--lh-kvw", line_in(vw, m7));
+    /* The focus ring: against what it goes around, over its edge line when it has one. */
+    put("--fr", -std::max(2, px(2))); put("--fr-b", -std::max(2, px(2)) - b);
+    /* Its tags (15 dp): the same space before the first letter as after the last one, whose own spacing (--l1) counts. */
+    const OtFm t8 = font_metrics("Inter", 800, type_px(9, dp));
+    int kt = near_fit(15, t8.c);
+    if (kt < type_px(9, dp) + 4) kt = type_px(9, dp) + 4 + ((type_px(9, dp) + 4 - t8.c) & 1);   /* a small window: its word keeps 12 px, the tag its air */
+    put("--h-ktag", kt); put("--lh-ktag", line_in(kt, t8)); put("--p-ktag", px(5)); put("--p-ktag-r", px(5) - b);
+    put("--ktag-up", -(kt / 2));                 /* on the middle of its line */
+    /* a card's rank beside its tags, and a tab's word beside its count: the game's face, its capitals on their middle */
+    put("--lh-crk", line_ink(kt, disp, dw, type_px(18.5f, dp), font_metrics(disp, dw, type_px(18.5f, dp)), "SENSEI"));
+    const int otab = px(51.9f);
+    put("--h-otab", otab); put("--lh-otab", line_ink(otab, disp, dw, type_px(29.5f, dp), font_metrics(disp, dw, type_px(29.5f, dp)), "PLAY"));
+    /* Its field with a button, as high as it (--h-kbtn): what is typed on a line of 22 dp, the caret's height, and what the empty field
+     * says, the capitals of both in its middle. */
+    const int hf = near_fit(40, font_metrics("Inter", 700, type_px(12, dp)).c);
+    const OtFm c7 = font_metrics("Inter", 700, type_px(13.5f, dp));
+    int base = 0, line = px(22);
+    line_in(hf, c7, &base);
+    line += (line - c7.a - c7.d) & 1;
+    put("--lh-kfi", line); put("--pt-kfi", base - c7.a - (line - c7.a - c7.d) / 2);
+    put("--lh-kfh", line_in(hf, font_metrics("Inter", 400, type_px(12, dp))));
+    put("--g-btn", px(9));   /* between two plates one over the other: the same everywhere, to the pixel */
 }
 
 /* The stage is 1280 x 800 dp at 16:10; wider windows (16:9, 21:9) widen it up
@@ -2215,6 +2541,7 @@ void apply_layout()
     }
     if (Rml::ElementDocument *d = g_pages.doc ? g_pages.doc() : nullptr) {   /* an extra page: the same stage */
         d->SetProperty("--icon", iconbuf);
+        if (g_pages.layout) g_pages.layout(dp > 0 ? dp : 1, tk);
         for (auto &t : tk) d->SetProperty(t.first, t.second);
         if (Rml::Element *s = d->GetElementById("stage")) {
             s->SetProperty("width", wbuf);
@@ -2390,9 +2717,49 @@ void playtime_show()
     if (g.model) g.model.DirtyVariable("played");
 }
 
+/* A hidden game never outlives the launcher, not even one killed or crashed: Windows closes it with this job, whose only
+ * handle is the launcher's. */
+void tie_hidden_game(long long pid)
+{
+#ifdef _WIN32
+    static HANDLE job = nullptr;
+    if (!job && (job = CreateJobObjectW(nullptr, nullptr))) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION li = {};
+        li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li);
+    }
+    HANDLE h = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, FALSE, (DWORD)pid);
+    if (!job || !h || !AssignProcessToJobObject(job, h)) otlog("hidden game %lld: not tied to the launcher (%lu)", pid, GetLastError());
+    if (h) CloseHandle(h);
+#else
+    (void)pid;
+#endif
+}
+
+/* No hidden game any more, an extra page's own nor the launcher's: closed at once, its end waited for, what it was doing
+ * undone by its page. Before a game of the player's, before an update or a Restore, and when the launcher closes: such a
+ * game is never left behind, nor taken for the player's. */
+void stop_hidden_games()
+{
+    if (g_pages.stop_hidden) g_pages.stop_hidden();
+    if (!g.game || !g.game_hidden) return;
+    int code = 0;
+    SDL_KillProcess(g.game, true);
+    SDL_WaitProcess(g.game, true, &code);
+    SDL_DestroyProcess(g.game);
+    g.game = nullptr;
+    g.game_hidden = false;
+    otlog("hidden game closed (exit code %d)", code);
+    if (g_pages.game_ended) g_pages.game_ended(code);
+}
+
 bool play()
 {
-    if (!g.have_disc || g.game) return false;
+    const bool hidden = g.next_game_hidden;    /* asked for this start only */
+    g.next_game_hidden = false;
+    if (!g.have_disc || install_running()) return false;   /* no game while its files are replaced */
+    stop_hidden_games();
+    if (g.game) return false;
     std::string exe = g.prog + k_game_exe;
     if (!SDL_GetPathInfo(exe.c_str(), nullptr)) {
         otlog("play: %s not found in bin\\ nor beside the launcher", k_game_exe);
@@ -2473,7 +2840,14 @@ bool play()
         return false;
     }
     const long long pid = (long long)SDL_GetNumberProperty(SDL_GetProcessProperties(g.game), SDL_PROP_PROCESS_PID_NUMBER, 0);
-    otlog("game started (pid %lld)", pid);
+    g.game_hidden = hidden;
+    otlog("game started (pid %lld)%s", pid, hidden ? ", hidden: the launcher stays" : "");
+    if (hidden) {
+        tie_hidden_game(pid);
+        return true;
+    }
+    g_filewin.one.drop();                       /* a file window still open is closed: the game takes its place */
+    g_disc_search.wanted = false;
     ot_playtime_begin(playtime_file(), pid);
     SDL_HideWindow(g.window);                   /* hidden while the game runs */
     return true;
@@ -2564,7 +2938,9 @@ void keep_out_of_front()
 
 void game_ended(int code)
 {
-    otlog("game ended (exit code %d, 0x%08X)", code, (unsigned)code);
+    const bool hidden = g.game_hidden;
+    g.game_hidden = false;
+    otlog("game ended (exit code %d, 0x%08X)%s", code, (unsigned)code, hidden ? ", hidden" : "");
     if (g_pages.game_ended) g_pages.game_ended(code);
     if (code == OT_EXIT_DISC_REFUSED) {         /* the game could not use the disc image: say so, never loop */
         otlog("the game refused the disc image: the launcher shows");
@@ -2603,7 +2979,7 @@ void game_ended(int code)
         g.quit = true;
         return;
     }
-    show_launcher_window(true);
+    if (!hidden) show_launcher_window(true);   /* a hidden game's: the launcher was never hidden */
 }
 
 /* ── Bug report ──────────────────────────────────────────────────── */
@@ -2863,6 +3239,110 @@ void stop_wheel()
     if (e && e->GetContext()) e->ScrollTo(Rml::Vector2f(e->GetScrollLeft(), e->GetScrollTop()), Rml::ScrollBehavior::Smooth);
 }
 
+/* The last element with the focus that the keys can leave. A click on nothing (the footer, a panel) gives RmlUi's focus to a block from
+ * which no key moves: the first press then shows the focus where it was, as after any use of the mouse. */
+Rml::ObserverPtr<Rml::Element> nav_last;
+
+bool nav_from(Rml::Element *e)
+{
+    return e && e != e->GetOwnerDocument() && e->IsVisible(true) && e->GetComputedValues().tab_index() != Rml::Style::TabIndex::None;
+}
+
+/* `f`, or the button a click on its word is for; null: a block. */
+Rml::Element *nav_from_up(Rml::Element *f)
+{
+    while (f && !nav_from(f)) f = f->GetParentNode();
+    return f;
+}
+
+bool nav_restore()
+{
+    Rml::Element *f = g.ctx->GetFocusElement(), *to = nav_last.get();
+    if (!f || f == f->GetOwnerDocument() || nav_from_up(f) || !nav_from(to) || to->GetOwnerDocument() != f->GetOwnerDocument()) return false;
+    to->Focus(true);
+    to->ScrollIntoView(Rml::ScrollAlignment::Nearest);
+    return true;
+}
+
+/* A list that scrolls (class k-scr) goes out in a fade where there is more of it to see, above it, under it: never in a cut. 24 dp,
+ * no longer than what is out of view: it comes and goes with the scroll. The list's bar stays whole (the mask's second layer). A line
+ * the keyboard or a controller brings into view is brought out of the fade. After each layout; true: something moved, one more. */
+bool fade_lists()
+{
+    static std::vector<std::pair<Rml::ObserverPtr<Rml::Element>, std::string>> lists;   /* and the mask it has */
+    static std::vector<Rml::ElementDocument *> read;
+    static Rml::ObserverPtr<Rml::Element> seen;                                          /* the focus last looked at */
+    std::vector<Rml::ElementDocument *> docs;
+    for (int i = 0; i < g.ctx->GetNumDocuments(); i++) docs.push_back(g.ctx->GetDocument(i));
+    bool stale = docs != read;
+    for (auto &l : lists) stale |= !l.first;
+    if (stale) {
+        lists.clear();
+        for (Rml::ElementDocument *d : docs) {
+            Rml::ElementList found;
+            d->QuerySelectorAll(found, ".k-scr");
+            for (Rml::Element *e : found) lists.emplace_back(e->GetObserverPtr(), std::string());
+        }
+        read = docs;
+    }
+    Rml::Element *focus = g.ctx->GetFocusElement();
+    if (Rml::Element *e = nav_from_up(focus)) nav_last = e->GetObserverPtr();
+    const bool moved = focus && focus != seen.get() && focus->IsPseudoClassSet("focus-visible");
+    const float full = std::round(24.0f * g.ctx->GetDensityIndependentPixelRatio());
+    bool changed = false;
+    for (auto &l : lists) {
+        Rml::Element *e = l.first.get();
+        const float h = e->GetClientHeight(), more = e->GetScrollHeight() - h;
+        std::string mask;
+        if (more >= 1 && h > 3 * full && e->IsVisible(true)) {
+            float top = e->GetScrollTop();
+            bool in = false;
+            for (Rml::Element *p = moved ? focus->GetParentNode() : nullptr; p && !in; p = p->GetParentNode()) in = p == e;
+            if (in) {
+                const float y = focus->GetAbsoluteOffset(Rml::BoxArea::Border).y - e->GetAbsoluteOffset(Rml::BoxArea::Padding).y;
+                const float end = y + focus->GetBox().GetSize(Rml::BoxArea::Border).y;
+                const float to = std::max(0.0f, std::min(more, y < full ? top + y - full : end > h - full ? top + end - h + full : top));
+                if (std::fabs(to - top) >= 1) { e->SetScrollTop(to); top = to; changed = true; }
+            }
+            const int a = (int)std::lround(std::min(full, top)), b = (int)std::lround(std::min(full, more - top)), hp = (int)std::lround(h);
+            float bar = e->GetBox().GetSize(Rml::BoxArea::Padding).x;
+            for (int i = e->GetNumChildren(true) - 1; i >= 0; i--)
+                if (e->GetChild(i)->GetTagName() == "scrollbarvertical")
+                    bar = e->GetChild(i)->GetAbsoluteOffset(Rml::BoxArea::Border).x - e->GetAbsoluteOffset(Rml::BoxArea::Padding).x;
+            char m[256];
+            snprintf(m, sizeof m, "linear-gradient(180deg, %s 0px, #ffffff %dpx, #ffffff %dpx, %s %dpx), linear-gradient(90deg, #ffffff00 %dpx, #ffffff %dpx)",
+                     a ? "#ffffff00" : "#ffffff", a, hp - b, b ? "#ffffff00" : "#ffffff", hp, (int)std::lround(bar), (int)std::lround(bar));
+            if (a || b) mask = m;
+        }
+        if (mask == l.second) continue;
+        if (mask.empty()) e->RemoveProperty("mask-image");
+        else e->SetProperty("mask-image", mask);
+        l.second = mask;
+        changed = true;
+    }
+    if (focus) seen = focus->GetObserverPtr();
+    return changed;
+}
+
+/* The room's actions pass before the footer's last link: REDUCE MOTION goes when they would cover it (hidden, it keeps its place and is
+ * measured again). After each layout; true: it changed. */
+bool fit_foot()
+{
+    bool changed = false;
+    for (int i = 0; i < g.ctx->GetNumDocuments(); i++) {
+        Rml::ElementDocument *d = g.ctx->GetDocument(i);
+        Rml::Element *l = d->IsVisible() ? d->GetElementById("on-motion") : nullptr, *sep = l ? d->GetElementById("on-motion-sep") : nullptr, *acts = sep ? d->QuerySelector(".racts") : nullptr;
+        if (!l || !sep) continue;
+        const float end = l->GetAbsoluteOffset(Rml::BoxArea::Border).x + l->GetBox().GetSize(Rml::BoxArea::Border).x;
+        const bool over = acts && acts->IsVisible(true) && end > acts->GetAbsoluteOffset(Rml::BoxArea::Border).x;
+        if (over == l->IsClassSet("over")) continue;
+        l->SetClass("over", over);
+        sep->SetClass("over", over);
+        changed = true;
+    }
+    return changed;
+}
+
 /* One navigation input, from the keyboard, a controller or a test step. */
 enum Nav { N_UP, N_DOWN, N_LEFT, N_RIGHT, N_OK, N_BACK, N_PREV, N_NEXT };
 
@@ -2887,6 +3367,7 @@ void nav(Nav n)
         if (n == N_PREV || n == N_NEXT) return;   /* the theme is random, no track to choose */
         if (n == N_BACK) return;
     }
+    if (n <= N_OK && nav_restore()) return;
     if (n < N_OK) {
         Rml::Element *f = g.ctx->GetFocusElement();
         if (f && f != f->GetOwnerDocument() && !f->IsPseudoClassSet("focus-visible")) {
@@ -2988,7 +3469,7 @@ struct StickRepeat {
 
 void stick_update(SDL_Gamepad *pad)
 {
-    if (!pad) return;
+    if (!pad || file_ask_open()) return;
     for (int t = 0; t < 2; t++) {
         bool on = SDL_GetGamepadAxis(pad, t ? SDL_GAMEPAD_AXIS_RIGHT_TRIGGER : SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16000;
         if (on && !g_stick.trig[t] && g.modal == "capture" && g.cap_col == 1) capture_assign(t ? "RT" : "LT");
@@ -3093,7 +3574,7 @@ void save_boxes(const std::string &file)
                 if (ln.text.find_first_not_of(" \t\n") == std::string::npos) continue;
                 put("{\"k\":\"t\",\"n\":%d,\"p\":%d,\"x\":%.3f,\"y\":%.3f,\"w\":%d,\"size\":%d,\"asc\":%.3f,\"desc\":%.3f,"
                            "\"xh\":%.3f,\"style\":%d,\"weight\":%d,\"tt\":%d,\"family\":\"%s\",\"text\":\"%s\"}\n",
-                        me, parent, o.x + ln.position.x, o.y + ln.position.y, ln.width, m.size, m.ascent, m.descent, m.x_height,
+                        me, parent, o.x + ln.position.x, o.y + ln.position.y + (float)t->GetLineShift(), ln.width, m.size, m.ascent, m.descent, m.x_height,
                         (int)cv.font_style(), (int)cv.font_weight(), (int)cv.text_transform(), esc(cv.font_family()).c_str(),
                         esc(ln.text).c_str());
             }
@@ -3105,15 +3586,18 @@ void save_boxes(const std::string &file)
         Rml::Vector2f co = e->GetAbsoluteOffset(Rml::BoxArea::Content), cs = b.GetSize(Rml::BoxArea::Content);
         Rml::Colourb bg = cv.background_color(), bc = cv.border_top_color();
         const bool deco = e->GetLocalProperty(Rml::PropertyId::Decorator) != nullptr || cv.has_decorator();
+        const Rml::Property *tf = cv.has_local_transform() ? e->GetProperty(Rml::PropertyId::Transform) : nullptr;
+        const bool leans = tf && tf->ToString().find("skew") != std::string::npos;      /* moved or scaled alone: upright */
+        const std::string src = e->GetTagName() == "img" ? ",\"src\":\"" + esc(e->GetAttribute<Rml::String>("src", "")) + "\"" : std::string();
         put("{\"k\":\"e\",\"n\":%d,\"p\":%d,\"d\":%d,\"tag\":\"%s\",\"id\":\"%s\",\"cls\":\"%s\",\"bx\":[%.3f,%.3f,%.3f,%.3f],"
                    "\"px\":[%.3f,%.3f,%.3f,%.3f],\"cx\":[%.3f,%.3f,%.3f,%.3f],\"bw\":[%.3f,%.3f,%.3f,%.3f],\"bg\":[%d,%d,%d,%d],"
-                   "\"bc\":[%d,%d,%d,%d],\"deco\":%d,\"skew\":%d,\"fs\":%.3f,\"lh\":%.3f,\"va\":%d}\n",
+                   "\"bc\":[%d,%d,%d,%d],\"deco\":%d,\"skew\":%d,\"fs\":%.3f,\"lh\":%.3f,\"va\":%d,\"clip\":%d,\"op\":%.2f%s}\n",
                 me, parent, depth, esc(e->GetTagName()).c_str(), esc(e->GetId()).c_str(), esc(e->GetClassNames()).c_str(),
                 bo.x, bo.y, bs.x, bs.y, po.x, po.y, ps.x, ps.y, co.x, co.y, cs.x, cs.y,
                 b.GetEdge(Rml::BoxArea::Border, Rml::BoxEdge::Top), b.GetEdge(Rml::BoxArea::Border, Rml::BoxEdge::Right),
                 b.GetEdge(Rml::BoxArea::Border, Rml::BoxEdge::Bottom), b.GetEdge(Rml::BoxArea::Border, Rml::BoxEdge::Left),
                 bg.red, bg.green, bg.blue, bg.alpha, bc.red, bc.green, bc.blue, bc.alpha, deco ? 1 : 0,
-                cv.has_local_transform() ? 1 : 0, cv.font_size(), cv.line_height().value, (int)cv.vertical_align().type);
+                leans ? 1 : 0, cv.font_size(), cv.line_height().value, (int)cv.vertical_align().type, cv.overflow_x() != Rml::Style::Overflow::Visible || cv.overflow_y() != Rml::Style::Overflow::Visible ? 1 : 0, cv.opacity(), src.c_str());
         for (int i = 0; i < e->GetNumChildren(); i++) walk(e->GetChild(i), depth + 1, me);
     };
     Rml::ElementDocument *d = !g.modal.empty() && g.dialog && g.dialog->IsVisible() ? g.dialog : page_doc();
@@ -3312,8 +3796,8 @@ bool build_model()
     c.Bind("prev_src", &g.prev_src);
     c.Bind("prev_old", &g.prev_old);
     c.Bind("prev_label", &g.prev_label);
-    c.Bind("help_pending", &g.help_pending);
     c.Bind("pad_active", &g.pad_active);
+    c.Bind("asking", &g.asking);
     c.Bind("page", &g.page);              /* the sidebar's icon and the hints follow it (tpl_*.rml) */
     c.Bind("have_disc", &g.have_disc);
     c.Bind("have_art", &g.have_art);
@@ -3329,8 +3813,6 @@ bool build_model()
     c.Bind("disc_drop1", &g.disc_drop1);
     c.Bind("disc_drop2", &g.disc_drop2);
     c.Bind("track", &g.track);
-    c.Bind("track_name", &g.track_name);
-    c.Bind("version_text", &g.version_text);
     c.Bind("ver_num", &g.ver_num);
     c.Bind("ver_note", &g.ver_note);
     c.Bind("inst_busy", &g.inst_busy);
@@ -3347,7 +3829,7 @@ bool build_model()
     for (auto &b : std::initializer_list<std::pair<const char *, Rml::String *>>{
              { "inst_kick", &g.inst_kick }, { "inst_head", &g.inst_head }, { "inst_text", &g.inst_text }, { "inst_phase", &g.inst_phase },
              { "inst_s1", &g.inst_s1 }, { "inst_s2", &g.inst_s2 }, { "inst_s3", &g.inst_s3 }, { "inst_l1", &g.inst_l1 },
-             { "inst_l3", &g.inst_l3 }, { "inst_bar", &g.inst_bar }, { "inst_foot", &g.inst_foot } })
+             { "inst_l3", &g.inst_l3 }, { "inst_bar", &g.inst_bar } })
         c.Bind(b.first, b.second);
     c.Bind("inst_cancel", &g.inst_cancel);
     c.Bind("modal", &g.modal);
@@ -3401,7 +3883,6 @@ bool build_model()
             dir = -1;
         }
         step_value(id, dir);
-        if (id == S_BUTTON_STYLE) rebuild_ctls();
     });
     c.BindEventCallback("ctl_click", [](Rml::DataModelHandle, Rml::Event &, const Rml::VariantList &a) {
         if (a.size() < 2) return;
@@ -3531,7 +4012,7 @@ bool g_update_again = false;          /* the running check is one of a launcher 
 const double k_update_manual_wait_ms = 10000;
 const double k_update_click_gap_ms = 60000;     /* clicks reach GitHub once a minute at most (the cache answers between) */
 
-bool updates_off() { return SDL_strcasecmp(settings_get(g.set, S_CHECK_UPDATES), "never") == 0; }
+bool updates_off() { return recomp_launcher() || SDL_strcasecmp(settings_get(g.set, S_CHECK_UPDATES), "never") == 0; }
 
 std::string tag_version(const std::string &tag)
 {
@@ -3595,7 +4076,7 @@ void update_apply()
     else g.ver_note = "";
     if (g.upd_state != "update" && g.upd_view) update_back_to_installed();
     if (g.model)
-        for (const char *v : { "version_text", "upd_state", "ver_num", "ver_note" }) g.model.DirtyVariable(v);
+        for (const char *v : { "upd_state", "ver_num", "ver_note" }) g.model.DirtyVariable(v);
     update_row_refresh();
 }
 
@@ -3612,6 +4093,7 @@ std::string update_row_value()
 std::string update_row_button(bool *idle)
 {
     *idle = false;
+    if (recomp_launcher()) return "";
     if (g.upd_state == "update") return "Update";
     if (g.upd_state == "checking") { *idle = true; return "Checking\xE2\x80\xA6"; }
     if (update_just_checked()) { *idle = true; return "Up to date"; }
@@ -3643,6 +4125,16 @@ void update_row_refresh()
 
 void update_start(bool manual)
 {
+    if (recomp_launcher()) {            /* never from here; said to a player who asks */
+        otlog("updates: started by RecompLauncher, no request");
+        if (!manual) return;
+        g.notice_kick = "UPDATES";
+        g.notice_head = "UPDATE FROM RECOMPLAUNCHER";
+        g.notice_text = "It installs each new version of OpenTricky.";
+        g.notice_file = "";
+        show_modal("notice");
+        return;
+    }
     if (g_update_job) {                 /* one at a time: a click during the check at start takes it over */
         if (manual && !g_update_job_manual) {
             g_update_job_manual = true;
@@ -3789,7 +4281,7 @@ void install_texts()
 {
     g.model.DirtyVariable("inst_cancel");
     for (const char *v : { "inst_kick", "inst_head", "inst_text", "inst_phase", "inst_s1", "inst_s2", "inst_s3",
-                           "inst_l1", "inst_l3", "inst_bar", "inst_foot" })
+                           "inst_l1", "inst_l3", "inst_bar" })
         g.model.DirtyVariable(v);
 }
 
@@ -3805,7 +4297,9 @@ void install_fail(const std::string &phase, const std::string &head, const std::
 
 void install_start(bool restore)
 {
-    if (g_install || g.game) return;
+    if (g_install) return;
+    stop_hidden_games();
+    if (g.game) return;
     OtInstallRequest req;
     req.base = g.base;
     req.version_now = OT_VERSION;
@@ -4277,7 +4771,7 @@ int main(int argc, char **argv)
         otlog("settings: %s", st >= 0 && st <= 4 ? names[st] : "?");
         if (bad) otlog("settings: %d line(s) not understood, not used: %s", bad, g.set->ignored);
         g.ini_note = ini_note_text(st, bad);
-        if (st == SETTINGS_LOAD_MISSING) first_start_preset();
+        if (settings_first_start(g.set, st)) first_start_preset();
     }
     int at = settings_locate(nullptr, nullptr, 1, path, sizeof path);
     if (at != SETTINGS_AT_NONE) g.ini_write = path;
@@ -4396,6 +4890,7 @@ int main(int argc, char **argv)
     Rml::SetRenderInterface(&render);
     Rml::SetFileInterface(&g.files);
     Rml::Initialise();
+    words_init();
     const char *fonts[] = { "ui/fonts/Inter-Variable.ttf", "ui/fonts/Exo2-Italic-Variable.ttf" };
     for (const char *f : fonts)
         if (!Rml::LoadFontFace(g.prog + f, f == fonts[0])) otlog("font missing: %s", f);
@@ -4462,7 +4957,7 @@ int main(int argc, char **argv)
     int frames = 0;
     while (!g.quit) {
         SDL_Event ev;
-        bool hidden = g.game || g.skip_mode;
+        bool hidden = (g.game && !g.game_hidden) || g.skip_mode;
         bool busy = !hidden && (!g.script.empty() || first || g.focus_first_row || g.focus_modal || g.cap_until > 0);
         /* the wait ends at the next frame RmlUi needs (its animations), or an extra page (its own) */
         double delay = g.ctx->GetNextUpdateDelay();
@@ -4474,6 +4969,7 @@ int main(int argc, char **argv)
                         : SDL_WaitEventTimeout(&ev, hidden ? 100 : (Sint32)std::min(delay * 1000.0, 100.0));
         while (has) {
             if (!g.game) dialog_poll();           /* a path chosen by an input before is taken before this one */
+            if (file_ask_input(ev)) { has = SDL_PollEvent(&ev); continue; }
             switch (ev.type) {
             case SDL_EVENT_QUIT:
                 if (!install_running()) g.quit = true;
@@ -4507,7 +5003,7 @@ int main(int argc, char **argv)
                 g.pad_game_ps = pad_is_ps_game(ev.gbutton.which);
                 g.pad_pressed = true;
                 update_hint_style();
-                if (!g.game) pad_button(ev.gbutton.button);
+                if (!g.game || g.game_hidden) pad_button(ev.gbutton.button);
                 break;
             }
             case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
@@ -4538,13 +5034,15 @@ int main(int argc, char **argv)
         }
         if (g.game) {
             int code = 0;
-            if (int n = pads.lend()) otlog("controllers left to the game: %d", n);
+            if (!g.game_hidden)
+                if (int n = pads.lend()) otlog("controllers left to the game: %d", n);
             if (SDL_WaitProcess(g.game, false, &code)) {
                 SDL_DestroyProcess(g.game);
                 g.game = nullptr;
                 if (int n = pads.take_back()) otlog("controllers taken back: %d", n);
                 game_ended(code);
-            } else {
+            } else if (!g.game_hidden) {
+                file_ask_poll();
                 if (g_pages.tick_hidden) g_pages.tick_hidden();
                 continue;                       /* nothing to draw while the game runs */
             }
@@ -4608,6 +5106,9 @@ int main(int argc, char **argv)
             g.focus_modal = false;
             g.ctx->Update();
         }
+        if (fit_foot()) g.ctx->Update();
+        if (fade_lists()) g.ctx->Update();
+        words_on_lines(g.ctx);
         render.Clear();
         render.BeginFrame();
         g.ctx->Render();
@@ -4675,11 +5176,15 @@ int main(int argc, char **argv)
     }
 #endif
 
+    stop_hidden_games();
     if (g.game) {                               /* closed while the game runs: leave it running */
         SDL_DestroyProcess(g.game);
         g.game = nullptr;
     }
     for (SDL_Gamepad *p : pads.open) SDL_CloseGamepad(p);
+    g_disc_search.stop = true;
+    SDL_HideWindow(g.window);                    /* closed at once for the player: a search of the disks may take a moment to stop */
+    if (g_disc_search.th.joinable()) g_disc_search.th.join();
     if (g_pages.shutdown) g_pages.shutdown();
     g.ctx = nullptr;
     Rml::Shutdown();

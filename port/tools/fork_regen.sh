@@ -10,7 +10,8 @@
 # stubs, passes applied).
 #
 # Steps:
-#   1. the four steps of port/tools/regen.sh into build/gen_fresh, seeded with
+#   1. the recompiler's four steps (XBE analysis, disassembly, function
+#      identification, translation) into build/gen_fresh, seeded with
 #      port/src/seeds.json + port/tools/fork/extra_seeds.txt (deterministic, ~1.5 min)
 #   2. copy into port/src/recomp/gen/ (the previous gen/ is moved to build/gen.prev)
 #   3. link hookups: fork shim (g_last_loc, g_main_loc,
@@ -44,10 +45,9 @@ MANIFEST="$ROOT/build/fork_regen_manifest.txt"
 if [ "$ONLY" = 0 ]; then
 
 echo "== [1] regen"
-# Same four steps as port/tools/regen.sh, with one difference: the seed list is
-# port/src/seeds.json plus port/tools/fork/extra_seeds.txt (one address per line,
-# '#' comments) -- functions upstream recovered after the first pass
-# (recover_batch.py) that are not in seeds.json.
+# The seed list is port/src/seeds.json plus port/tools/fork/extra_seeds.txt (one
+# address per line, '#' comments): functions found after the first pass that are
+# not in seeds.json.
 rm -rf "$FRESH"
 WORK="$ROOT/build/regen"
 mkdir -p "$WORK"
@@ -79,7 +79,7 @@ EOF
         --disasm-dir "$WORK/disasm" --func-id-dir "$WORK/funcid" --skip-binary-check
 ) > "$ROOT/build/fork_regen_regen.log" 2>&1 \
     || { tail -20 "$ROOT/build/fork_regen_regen.log"; exit 1; }
-grep -E "functions \(|unresolved call targets" "$ROOT/build/fork_regen_regen.log" | head -5 | sed 's/^/   /' || true
+grep -E "functions \(|unresolved call targets|^flush-to-zero|NOT FOLLOWED" "$ROOT/build/fork_regen_regen.log" | head -20 | sed 's/^/   /' || true
 
 echo "== [2] copy into gen/"
 if [ -d "$GEN" ]; then rm -rf "$ROOT/build/gen.prev"; mv "$GEN" "$ROOT/build/gen.prev"; fi
@@ -150,7 +150,8 @@ PASSES=(
   "fork_speechhold|$PY \"$FORK/fix_speechhold.py\" \"$GEN\""
   "fork_crowdemit|$PY \"$FORK/fix_crowdemit.py\" \"$GEN\""
   "fork_fadeparity|$PY \"$FORK/fix_fadeparity.py\" \"$GEN\""
-  "fork_hudgauge|$PY \"$FORK/fix_hudgauge.py\" \"$GEN\""
+  "fork_huditems|$PY \"$FORK/fix_huditems.py\" \"$GEN\""
+  "fork_namesscale|$PY \"$FORK/fix_namesscale.py\" \"$GEN\""
   "fork_occlwait|$PY \"$FORK/fix_occlwait.py\" \"$GEN\""
   "fork_occlemit|$PY \"$FORK/fix_occlemit.py\" \"$GEN\""
   "fork_ringget|$PY \"$FORK/fix_ringget.py\" \"$GEN\""

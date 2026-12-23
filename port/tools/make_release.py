@@ -3,7 +3,7 @@
 """Package dist/OpenTricky (made by build.sh) as a release zip.
 
     OT_RELEASE=1 ./build.sh "path/to/SSX Tricky (USA).iso"
-    python port/tools/make_release.py [label]      # e.g. 0.1.4
+    python port/tools/make_release.py [label]      # e.g. 0.1.9
 
     dist/OpenTricky-<label>-win64/
         OpenTricky.exe    the launcher, with its ui/ folder and
@@ -48,16 +48,17 @@ Start
   options (settings.ini, written by the launcher beside it).
   The game itself is beside the launcher: "SSX Tricky.exe" also starts it
   directly, with the same settings.
-  With Settings > Advanced > Skip launcher next time on, the game starts
+  With Settings > Advanced > Skip launcher on, the game starts
   directly; to see the launcher again, hold Shift (or Back / Select on a
   controller) while you start OpenTricky.exe.
 
-Coming from 0.1.2, 0.1.3 or 0.1.4
-  Let the launcher update you: your saves, settings and disc image are kept (a
-  preset takes its new values). If no update shows up, the 0.1.4 launcher
-  has Check now (Settings > Advanced > Updates); a 0.1.2 or 0.1.3 launcher
-  checks GitHub once a day: close it, delete update-cache.txt next to
-  settings.ini, and open it again.
+Coming from 0.1.2, 0.1.3, 0.1.4 or 0.1.5
+  Let the launcher update you: your saves, settings and disc image are kept.
+  From 0.1.5, no setting changes; from an older version, settings that match
+  a preset take its current values. If no update shows up, the 0.1.4 and
+  0.1.5 launchers have Check now (Settings > Advanced > Updates); a 0.1.2 or
+  0.1.3 launcher checks GitHub once a day: close it, delete update-cache.txt
+  next to settings.ini, and open it again.
 
 Coming from 0.1.1
   Install this version fresh: unzip it into a new, empty folder.
@@ -93,9 +94,9 @@ Problems
   your Desktop with the logs and settings (never your disc image or saves).
   Nothing is sent automatically.
 
-OpenTricky continues SSX Tricky PC by MatiasRiveraC, built on xboxrecomp by
-sp00nznet. SSX and SSX Tricky are trademarks of Electronic Arts; this is an
-unofficial fan project, not affiliated with EA or Microsoft.
+OpenTricky is built on xboxrecomp by sp00nznet. SSX and SSX Tricky are
+trademarks of Electronic Arts; this is an unofficial fan project, not
+affiliated with EA or Microsoft.
 Licences: LICENSE.txt (OpenTricky, GPL-3.0-only) and THIRD-PARTY-LICENSES.txt
   (Settings > Advanced > About OpenTricky > Licences).
 

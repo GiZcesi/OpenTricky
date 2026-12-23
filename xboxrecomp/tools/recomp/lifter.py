@@ -895,6 +895,7 @@ class Lifter:
         self._fp_top = 0  # FPU stack top index
         self.func_start = 0  # Set per-function by translator
         self.func_end = 0
+        self.sse_ftz = False  # Set per-function by translator (sse_ftz.py)
         # Every direct call target we emit a name for, as {addr: name}. The
         # batch translator diffs this against the functions it actually defined
         # so it can stub out the remainder (see translate_batch_split).
@@ -1072,6 +1073,8 @@ class Lifter:
             return [f"/* bt {insn.op_str} */"]
         if m == "emms":
             return ["/* emms - empty MMX state */"]
+        if m == "ldmxcsr" and nops >= 1 and ops[0].type == "mem":
+            return [f"recomp_ldmxcsr(MEM32({_fmt_mem(ops[0])})); /* ldmxcsr */"]
         if m in ("sete", "setne", "setb", "setae", "setbe", "seta",
                  "setl", "setge", "setle", "setg", "sets", "setns"):
             return self._lift_setcc(insn, ops, m)
@@ -1922,7 +1925,9 @@ class Lifter:
         if m in ("addps", "subps", "mulps", "divps"):
             if nops >= 2:
                 c_op = {"addps": "+", "subps": "-", "mulps": "*", "divps": "/"}[m]
-                return [f"XMM_BINOP({ops[0].reg}, {_x128(ops[1])}, {c_op}=); /* {m} */"]
+                # MXCSR's flush-to-zero mode, in the functions sse_ftz.py finds.
+                macro = "XMM_BINOP_FTZ" if self.sse_ftz else "XMM_BINOP"
+                return [f"{macro}({ops[0].reg}, {_x128(ops[1])}, {c_op}=); /* {m} */"]
 
         # ── Conversions ──
         if m == "cvtsi2ss":
@@ -1968,12 +1973,14 @@ class Lifter:
                 return [f"XMM_{m.upper()}({ops[0].reg}, {_x128(ops[1])}); /* {m} */"]
 
         # ── Reciprocal / rsqrt ──
+        # The CPU's approximations, from its table (sse_approx.py, recomp_types.h):
+        # the bits the Xbox computed, the same on any PC.
         if m == "rsqrtss":
             if nops >= 2:
-                return [_sse_write(ops[0], f"1.0f / sqrtf({_sse_read(ops[1])})") + " /* rsqrtss */"]
+                return [_sse_write(ops[0], f"recomp_rsqrtss({_sse_read(ops[1])})") + " /* rsqrtss */"]
         if m == "rcpss":
             if nops >= 2:
-                return [_sse_write(ops[0], f"1.0f / {_sse_read(ops[1])}") + " /* rcpss */"]
+                return [_sse_write(ops[0], f"recomp_rcpss({_sse_read(ops[1])})") + " /* rcpss */"]
 
         # ── Packed sqrt / reciprocal / rsqrt ──
         # The SSE model here tracks only the low lane as a single float, so
@@ -1984,11 +1991,11 @@ class Lifter:
         # the destination stale and fed garbage into vector normalisation.
         # rsqrtps/sqrtps are the workhorse of 3D vector normalize; Wreckless
         # uses them heavily, Burnout 3 did not, which is why this surfaced now.
-        if m in ("sqrtps", "rsqrtps", "rcpps") and nops >= 2:
-            f = {"sqrtps": "sqrtf(_s_.l[_i_])", "rsqrtps": "1.0f / sqrtf(_s_.l[_i_])",
-                 "rcpps": "1.0f / _s_.l[_i_]"}[m]
+        if m in ("rsqrtps", "rcpps") and nops >= 2:
+            return [f"XMM_{m.upper()}({ops[0].reg}, {_x128(ops[1])}); /* {m} */"]
+        if m == "sqrtps" and nops >= 2:
             return [f"{{ recomp_xmm_t _s_ = {_x128(ops[1])}; int _i_; "
-                    f"for (_i_ = 0; _i_ < 4; _i_++) {ops[0].reg}.l[_i_] = {f}; }} /* {m} */"]
+                    f"for (_i_ = 0; _i_ < 4; _i_++) {ops[0].reg}.l[_i_] = sqrtf(_s_.l[_i_]); }} /* {m} */"]
 
         # ── Packed comparison ──
         if m in ("cmpneqps", "cmpeqps", "cmpltps", "cmpleps", "cmpnltps", "cmpnleps"):

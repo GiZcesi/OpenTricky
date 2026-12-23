@@ -1,12 +1,18 @@
 Third-party sources used by the launcher (OpenTricky.exe), copied unmodified
-from their official repositories (one local fix in RmlUi, below); each folder
+from their official repositories (three local changes in RmlUi, below); each folder
 keeps its licence file.
 
   rmlui/     RmlUi 6.3            https://github.com/mikke89/RmlUi            MIT (LICENSE.txt)
              (Include, Source, CMake, and the SDL platform + GL3 renderer backends only)
-             Local fix, marked "OpenTricky" in Source/Core/ElementStyle.cpp: a font-size or
+             Local changes, marked "OpenTricky". Source/Core/ElementStyle.cpp: a font-size or
              a line-height written with a variable (var()) is computed again when the
              variable changes (6.3 kept the old value unless the font size changed).
+             Source/Core/Layout/InlineLevelBox.cpp: vertical-align: middle is the middle of
+             the capitals (CSS and 6.3: of the x-height, lower), with FontMetrics.cap_height
+             (Include/RmlUi/Core/FontMetrics.h, Source/Core/FontEngineDefault/FreeTypeInterface.cpp).
+             ElementText (Include/RmlUi/Core/ElementText.h, Source/Core/ElementText.cpp): SetLineShift,
+             whole pixels a text is drawn lower than its layout puts it (words of several sizes on one line);
+             SetInkShift, further right (a slanted figure in the middle by its drawing).
   sdl3/      SDL release-3.4.8    https://github.com/libsdl-org/SDL           zlib (LICENSE.txt)
              (CMakeLists.txt, cmake, include, src, wayland-protocols, build-scripts/*.cmake)
              (also in the game, SSX Tricky.exe: the PlayStation controllers option,

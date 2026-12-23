@@ -1,0 +1,219 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "OpenTricky",
+  "repo": "GiZcesi/OpenTricky",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Your SSX Tricky disc image (.iso or .xiso): original Xbox, USA release",
+      "help": "The PS2, GameCube, PAL and Japanese versions won't work.",
+      "formats": [{ "type": "file", "extensions": ["iso", "xiso"] }],
+      "check": { "xdvdfs": "default.xbe" }
+    }
+  ],
+  "start": {
+    "program": ["OpenTricky.exe"],
+    "args": ["--iso", "{input:game}"]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [{ "path": "{install}/settings.ini" }],
+      "new": {
+        "Meta/Version": "1",
+        "Meta/Presets": "4",
+        "Meta/LauncherRev": "1",
+        "Launcher/CheckForUpdates": "never"
+      }
+    }
+  ],
+  "settings": [
+    {
+      "id": "play_opens", "label": "Play opens", "group": "Start",
+      "help": "Online play, the Workshop and every setting are in OpenTricky's launcher. With the game directly, hold Shift (or Back / Select on a controller) while it starts to see the launcher.",
+      "choices": [
+        { "label": "OpenTricky's launcher", "set": { "Launcher/SkipLauncher": "0" } },
+        { "label": "The game directly", "set": { "Launcher/SkipLauncher": "1" } }
+      ],
+      "defaults": { "Launcher/SkipLauncher": "0" }
+    },
+    {
+      "id": "display_mode", "label": "Display mode", "group": "Screen",
+      "help": "Alt+Enter (or F11) switches while playing.",
+      "choices": [
+        { "label": "Window", "set": { "Display/DisplayMode": "window" } },
+        { "label": "Borderless fullscreen", "set": { "Display/DisplayMode": "fullscreen" } }
+      ],
+      "defaults": { "Display/DisplayMode": "fullscreen" }
+    },
+    {
+      "id": "resolution", "label": "Resolution", "group": "Screen",
+      "help": "Auto uses your screen's size in fullscreen, or the largest size that fits in a window.",
+      "choices": [
+        { "label": "Auto", "set": { "Display/Resolution": "auto" } },
+        { "label": "1280x720", "set": { "Display/Resolution": "1280x720" } },
+        { "label": "1920x1080", "set": { "Display/Resolution": "1920x1080" } },
+        { "label": "2560x1440", "set": { "Display/Resolution": "2560x1440" } },
+        { "label": "3840x2160", "set": { "Display/Resolution": "3840x2160" } }
+      ],
+      "defaults": { "Display/Resolution": "auto" }
+    },
+    {
+      "id": "render_scale", "label": "Render scale", "group": "Screen",
+      "help": "Draws the 3D below or above your resolution. Lower is lighter on the graphics card but softer; higher is finer but much heavier.",
+      "choices": [
+        { "label": "50%", "set": { "Display/RenderScale": "50" } },
+        { "label": "67%", "set": { "Display/RenderScale": "67" } },
+        { "label": "75%", "set": { "Display/RenderScale": "75" } },
+        { "label": "85%", "set": { "Display/RenderScale": "85" } },
+        { "label": "100%", "set": { "Display/RenderScale": "100" } },
+        { "label": "125%", "set": { "Display/RenderScale": "125" } },
+        { "label": "150%", "set": { "Display/RenderScale": "150" } },
+        { "label": "175%", "set": { "Display/RenderScale": "175" } },
+        { "label": "200%", "set": { "Display/RenderScale": "200" } }
+      ],
+      "defaults": { "Display/RenderScale": "100" }
+    },
+    {
+      "id": "frame_rate", "label": "Frame rate limit", "group": "Screen",
+      "help": "Above 60, extra frames are smoothed in between; the game itself always runs at 60, like the original game.",
+      "choices": [
+        { "label": "Match screen", "set": { "Display/FrameRateLimit": "monitor" } },
+        { "label": "60 (Xbox)", "set": { "Display/FrameRateLimit": "60" } },
+        { "label": "120", "set": { "Display/FrameRateLimit": "120" } },
+        { "label": "144", "set": { "Display/FrameRateLimit": "144" } },
+        { "label": "240", "set": { "Display/FrameRateLimit": "240" } },
+        { "label": "Unlimited", "set": { "Display/FrameRateLimit": "unlimited" } }
+      ],
+      "defaults": { "Display/FrameRateLimit": "monitor" }
+    },
+    {
+      "id": "vsync", "label": "VSync", "group": "Screen",
+      "help": "On: no tearing. Adaptive: smoother when the frame rate drops, with some tearing. Off: lowest input delay, with tearing.",
+      "choices": [
+        { "label": "On", "set": { "Display/VSync": "on" } },
+        { "label": "Adaptive", "set": { "Display/VSync": "adaptive" } },
+        { "label": "Off", "set": { "Display/VSync": "off" } }
+      ],
+      "defaults": { "Display/VSync": "on" }
+    },
+    {
+      "id": "hd_hud", "label": "HD HUD", "group": "Graphics",
+      "help": "The race display in HD. Off: the original display.",
+      "choices": [
+        { "label": "Off", "set": { "Graphics/HdHud": "0" } },
+        { "label": "On", "set": { "Graphics/HdHud": "1" } }
+      ],
+      "defaults": { "Graphics/HdHud": "1" }
+    },
+    {
+      "id": "texture_filtering", "label": "Texture filtering", "group": "Graphics",
+      "help": "Sharper textures on distant slopes. Off looks like the original game.",
+      "choices": [
+        { "label": "Off (Xbox)", "set": { "Graphics/TextureFiltering": "off" } },
+        { "label": "2x", "set": { "Graphics/TextureFiltering": "2" } },
+        { "label": "4x", "set": { "Graphics/TextureFiltering": "4" } },
+        { "label": "8x", "set": { "Graphics/TextureFiltering": "8" } },
+        { "label": "16x", "set": { "Graphics/TextureFiltering": "16" } }
+      ],
+      "defaults": { "Graphics/TextureFiltering": "16" }
+    },
+    {
+      "id": "smooth_edges", "label": "Smooth edges (SMAA)", "group": "Graphics",
+      "help": "Smooths jagged edges in races. Menus and the race display stay sharp.",
+      "choices": [
+        { "label": "Off", "set": { "Graphics/SmoothEdges": "off" } },
+        { "label": "Low", "set": { "Graphics/SmoothEdges": "low" } },
+        { "label": "Medium", "set": { "Graphics/SmoothEdges": "medium" } },
+        { "label": "High", "set": { "Graphics/SmoothEdges": "high" } },
+        { "label": "Ultra", "set": { "Graphics/SmoothEdges": "ultra" } }
+      ],
+      "defaults": { "Graphics/SmoothEdges": "high" }
+    },
+    {
+      "id": "soft_shadows", "label": "Soft shadows", "group": "Graphics",
+      "help": "Softens the edges of shadows. Off gives hard edges, like the original game.",
+      "choices": [
+        { "label": "Off", "set": { "Graphics/SoftShadows": "0" } },
+        { "label": "On", "set": { "Graphics/SoftShadows": "1" } }
+      ],
+      "defaults": { "Graphics/SoftShadows": "1" }
+    },
+    {
+      "id": "draw_distance", "label": "Draw distance", "group": "Graphics",
+      "help": "How far ahead the scenery appears. Original is the game's own distance.",
+      "choices": [
+        { "label": "Original", "set": { "Graphics/DrawDistance": "original" } },
+        { "label": "Far", "set": { "Graphics/DrawDistance": "far" } },
+        { "label": "Max", "set": { "Graphics/DrawDistance": "max" } }
+      ],
+      "defaults": { "Graphics/DrawDistance": "original" }
+    },
+    {
+      "id": "snow_look", "label": "Snow look", "group": "Graphics",
+      "help": "Soft: smoother snow without grain, with visible board trails. Original: the original grainy snow.",
+      "choices": [
+        { "label": "Original", "set": { "Graphics/SnowLook": "original" } },
+        { "label": "Soft", "set": { "Graphics/SnowLook": "ps2" } }
+      ],
+      "defaults": { "Graphics/SnowLook": "ps2" }
+    },
+    {
+      "id": "weather", "label": "Weather", "group": "Graphics",
+      "help": "PS2: no thick fog when it snows, as in the PS2 version. Original: the thick fog of the original game.",
+      "choices": [
+        { "label": "Original", "set": { "Graphics/Weather": "original" } },
+        { "label": "PS2", "set": { "Graphics/Weather": "ps2" } }
+      ],
+      "defaults": { "Graphics/Weather": "ps2" }
+    },
+    {
+      "id": "speakers", "label": "Speakers", "group": "Sound and controls",
+      "help": "Auto follows Windows. 5.1 plays the game's surround mix.",
+      "choices": [
+        { "label": "Auto", "set": { "Audio/Speakers": "auto" } },
+        { "label": "Stereo", "set": { "Audio/Speakers": "stereo" } },
+        { "label": "5.1", "set": { "Audio/Speakers": "5.1" } }
+      ],
+      "defaults": { "Audio/Speakers": "stereo" }
+    },
+    {
+      "id": "button_style", "label": "Button style", "group": "Sound and controls",
+      "help": "How buttons are drawn in the game's menus and help. Auto follows your controller.",
+      "choices": [
+        { "label": "Auto", "set": { "Controls/ButtonStyle": "auto" } },
+        { "label": "Xbox modern", "set": { "Controls/ButtonStyle": "modern" } },
+        { "label": "PlayStation modern", "set": { "Controls/ButtonStyle": "playstation" } },
+        { "label": "PS2 original", "set": { "Controls/ButtonStyle": "ps2" } }
+      ],
+      "defaults": { "Controls/ButtonStyle": "auto" }
+    }
+  ],
+  "saves": ["{documents}/My Games/SSX Tricky/Saves"],
+  "folders": {
+    "screenshots": [{ "path": "{install}/Screenshots" }],
+    "crash_reports": [{ "path": "{install}/CrashReports" }]
+  },
+  "actions": [
+    { "id": "screenshots", "label": "Screenshots", "help": "The pictures you take with F12 in the game.", "open": "screenshots" },
+    { "id": "crash_reports", "label": "Crash reports", "help": "Written when the game closes unexpectedly. For a bug report, use Settings > Advanced > Bug report in OpenTricky's launcher.", "open": "crash_reports" }
+  ],
+  "mods": false,
+  "looks": {
+    "allowed": false,
+    "reason": "A look would change OpenTricky's launcher, not the game. The game has its own picture options."
+  },
+  "system": {
+    "windows": { "version": "10", "graphics": { "d3d11": "11_0" } },
+    "minimum": {
+      "os": "Windows 10 or 11 (64-bit)",
+      "gpu": "A Direct3D 11 graphics card"
+    }
+  },
+  "exit_codes": {
+    "3": "OpenTricky is already open: its window is now in front."
+  }
+}

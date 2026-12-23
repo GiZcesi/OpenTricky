@@ -519,11 +519,13 @@ void d3d8_PassPhaseChanged(int old_phase, int new_phase, unsigned tag)
 }
 
 /* The post chain on the 3D at FRAME_END (split 3D / overlay). */
+int d3d8_HostNoDraw(void);              /* below: a hidden game draws nothing */
 static void post_at_frame_end(D3D8DeviceState *s, unsigned tag)
 {
     ID3D11Texture2D *pt;
     ID3D11ShaderResourceView *ps;
     D3D11_TEXTURE2D_DESC td;
+    if (d3d8_HostNoDraw()) return;
     /* the bound target: the scaled one when the render scale is on */
     if (!s->d3d11_context || !cur_tex(s) || !cur_srv(s) || !cur_rtv(s)) return;
     if (s_split_done) { s_split_stats.doubles++; return; }
@@ -2015,6 +2017,31 @@ static int host_no_activate(void)
     return on;
 }
 
+/* XBOX_HIDDEN=1 (set by the launcher for a game nobody watches, while it
+ * shows its own wait): the window is created but never shown, never full
+ * screen, never activated. The game plays and writes its files the same
+ * way; nothing here reads whether the window is seen. Unset or 0 changes
+ * nothing. */
+static int host_hidden(void)
+{
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("XBOX_HIDDEN"); on = (e && e[0] && e[0] != '0'); }
+    return on;
+}
+int d3d8_HostHidden(void) { return host_hidden(); }     /* for the port: its log, its running mark, the controllers */
+
+/* And it draws nothing. The translator reads the whole push buffer
+ * and keeps every state, every image's end and every report the title reads
+ * back (its visibility tests: nothing drawn, nothing seen), but no draw,
+ * clear, post or Present reaches the GPU. XBOX_HIDDEN_DRAW=1 (tests): drawn
+ * as before. */
+int d3d8_HostNoDraw(void)
+{
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("XBOX_HIDDEN_DRAW"); on = host_hidden() && !(e && e[0] == '1'); }
+    return on;
+}
+
 /* Borderless fullscreen on the window's monitor, or back to the saved
  * window. Only the window changes; the swap chain follows the new client
  * size at the next present (host_output_resize), and the scene target --
@@ -2022,6 +2049,7 @@ static int host_no_activate(void)
  * in fullscreen. Runs on the window's thread. */
 static void host_window_set_fullscreen(HWND h, int on)
 {
+    if (host_hidden()) return;          /* XBOX_HIDDEN: never shown */
     /* XBOX_NO_ACTIVATE while another window is in front: same change, but
      * the window keeps its place behind and is not activated. */
     int quiet;
@@ -2330,7 +2358,9 @@ static HWND host_window_create_here(UINT width, UINT height)
         return NULL;
     }
 
-    if (host_no_activate()) {
+    if (host_hidden()) {
+        /* XBOX_HIDDEN: never shown */
+    } else if (host_no_activate()) {
         /* Shown without the focus and behind the window in front, in one
          * step (shown first, it would cover that window for a moment). */
         SetWindowPos(h, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
@@ -2341,11 +2371,12 @@ static HWND host_window_create_here(UINT width, UINT height)
     UpdateWindow(h);
     s_host_window = h;
     SetTimer(h, 1, 500, NULL);
-    if (s_cfg_fullscreen)
+    if (s_cfg_fullscreen && !host_hidden())
         host_window_set_fullscreen(h, 1);
     fprintf(stderr, "D3D8: created output window %ux%u%s%s%s (hwnd=%p)\n",
             width, height, s_fullscreen ? ", fullscreen" : "",
             s_host_menu ? ", menu" : "",
+            host_hidden() ? ", hidden (XBOX_HIDDEN)" :
             host_no_activate() ? ", not activated (XBOX_NO_ACTIVATE)" : "", (void *)h);
     fprintf(stderr, "[TIME] output window at t+%.0f ms\n", d3d8_ms_since_start());
     fflush(stderr);
@@ -3925,6 +3956,7 @@ static HRESULT host_present_impl(void)
     HRESULT hr;
 
     if (!s->swap_chain) return E_FAIL;
+    if (d3d8_HostNoDraw()) goto shown;          /* nothing composed nor shown, the image's end kept */
     if (!s_video_frame) lights_apply(s);    /* fork: an image without HUD phase */
     /* fork: render scale -- the 3D at the render size before the image is
      * read, unless a video frame replaced it */
@@ -3992,6 +4024,7 @@ static HRESULT host_present_impl(void)
         }
     }
     if (g_gpuprof_on) gpuprof_frame();
+shown:
     {
         /* Sync interval. The title paces itself to its own 60 Hz
          * frame timer and vertical blank; waiting for the monitor's refresh
@@ -4552,6 +4585,7 @@ void d3d8_ClearRect(DWORD flags, D3DCOLOR color, float z, DWORD stencil,
     D3D8DeviceState *s = &g_device_state;
     UINT gw = s->guest_w ? s->guest_w : s->width, gh = s->guest_h ? s->guest_h : s->height;
     static ID3D11DeviceContext1 *ctx1 = NULL;
+    if (d3d8_HostNoDraw()) return;      /* a hidden game draws nothing */
     static int tried = 0;
 
     if ((flags & D3DCLEAR_TARGET) && cur_rtv(s) &&

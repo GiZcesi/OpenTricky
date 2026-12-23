@@ -967,7 +967,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                          "Could not mount disc image:\n%s\n\n"
                          "It is missing, unreadable, or not an Xbox (XDVDFS) image.",
                          iso_path);
-                MessageBoxA(NULL, msg, "Recomp", MB_ICONERROR);
+                MessageBoxA(NULL, msg, "SSX Tricky", MB_ICONERROR);
                 return 1;
             }
         }
@@ -1157,8 +1157,11 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
         HGLOBAL g = r ? LoadResource(NULL, r) : NULL;
         const char *text = g ? (const char *)LockResource(g) : NULL;
         if (text) hdtex_set_builtin_index(text, SizeofResource(NULL, r));
-        /* The HUD's font HD in the race only, nothing of the HD HUD in the
-         * pause: a gate per image (pass_tags_init above, hud_anchor_hd_gate). */
+        /* The HD HUD's letters are every text's, from the first screen on:
+         * read here, before the other threads start, and drawn while the title
+         * loads (hdtex_on). Each image still says what it shows HD
+         * (pass_tags_init above, hud_anchor_hd_gate). */
+        if (hdtex_configured()) hdtex_on();
     }
     /* Fork: three branches the lifter cut from their flags, never taken until the
      * generated code got the condition back (fork pass fix_deadflags.py).
@@ -1300,7 +1303,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
     if (!xbe_ok) {
         MessageBoxA(NULL, "Failed to load default.xbe.\n"
                     "Place the game files in the 'game' subdirectory.",
-                    "Recomp", MB_ICONERROR);
+                    "SSX Tricky", MB_ICONERROR);
         return 1;
     }
     printf("XBE loaded: %zu bytes\n", xbe_size);
@@ -1350,7 +1353,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance,
                     "The required virtual address range may be unavailable.\n\n"
                     "On Wine/Proton, try setting the environment variable "
                     "XBOX_TEST_BASE=200000000 and send the log if it still fails.",
-                    "Recomp", MB_ICONERROR);
+                    "SSX Tricky", MB_ICONERROR);
         free(xbe_data);
         return 1;
     }
@@ -1734,7 +1737,7 @@ static LONG WINAPI recomp_crash_filter(EXCEPTION_POINTERS *ep)
         else
             swprintf(msg, MAX_PATH + 256,
                      L"SSX Tricky stopped because of an error (0x%08lX).\n\n"
-                     L"To record the details next time, turn on \"Write a log file\" in Settings.",
+                     L"To record the details next time, turn on \"Log file\" in Settings (ADVANCED).",
                      (unsigned long)r->ExceptionCode);
         MessageBoxW(NULL, msg, L"SSX Tricky", MB_OK | MB_ICONERROR | MB_TOPMOST);
     }

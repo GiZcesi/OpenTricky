@@ -16,8 +16,8 @@
  * changes -- the same accumulator, the same delays asked, the same ticks; only
  * the instant the timer fires moves by the fraction of a millisecond the API
  * could not express. The grid starts again from the title's own schedule when
- * the delay asked strays from it by more than REANCHOR_MS (a load, a stall,
- * the title's catch-up). The timer is armed EARLY_MS ahead and the callback's
+ * the delay asked strays from it by more than FRAME_CLOCK_REANCHOR_MS (a load,
+ * a stall, the title's catch-up). The timer is armed EARLY_MS ahead and the callback's
  * entry waits for the exact instant (a timer wake is ~0.1-0.5 ms late).
  *
  * XBOX_FRAME_CLOCK=0: off, the title's own expiries (diagnostic comparison).
@@ -54,7 +54,6 @@ void d3d8_sync_set_frame_clock(void (*shift)(double ms));                      /
 #define XEM_ACC         0x10u                  /* XBoxExecutionMan: accumulator (float, ms) */
 #define PERIOD_MS       (1000.0 / 60.0)
 #define EARLY_MS        2.0                    /* timer armed this early; the callback's entry waits */
-#define REANCHOR_MS     4.0
 
 static struct {
     int on;
@@ -67,6 +66,8 @@ static struct {
      * callbacks entered so far and the one that set it. */
     volatile double tick_ref;
     volatile LONG fires, ref_fire;
+    volatile LONG laid;         /* frame_clock_laid */
+    int moved;                  /* `next` is the first point of a grid laid again */
 } F;
 
 static double now_ms(void)
@@ -79,14 +80,15 @@ static double now_ms(void)
 /* Kernel side, with the bridge's timer lock held: the frame timer's expiry. */
 static LONGLONG due_filter(uint32_t timer_va, LONGLONG rel_100ns)
 {
-    double natural, grid;
+    double next;
     if (MEM32(timer_va + SLOT_PROC) != FRAME_CB) return 0;
     F.user = MEM32(timer_va + SLOT_USER);
-    natural = now_ms() + (double)rel_100ns / 1e4;
-    /* The title's own point of the grid: ours without the shift. */
-    grid = F.next - F.shift;
-    if (F.next <= 0.0 || fabs(natural - grid) > REANCHOR_MS) {
-        F.next = natural + F.shift;
+    next = frame_clock_point(F.next, F.shift, now_ms() + (double)rel_100ns / 1e4);
+    if (next != F.next) {
+        if (F.next > 0.0) {
+            F.moved = 1;
+        }
+        F.next = next;
     }
     return (LONGLONG)((F.next - EARLY_MS) * F.qf / 1000.0);
 }
@@ -120,6 +122,8 @@ void hook_fclock_000B26A0(void)
         ref = fire - plan > 0.5 * PERIOD_MS ? fire : plan;
         /* the next point of the grid; far behind (a stall): from now */
         F.next = fire - plan > 0.5 * PERIOD_MS ? fire + PERIOD_MS : plan + PERIOD_MS;
+        if (F.moved || ref != plan) InterlockedIncrement(&F.laid);     /* this tick is the first on it */
+        F.moved = 0;
         {   /* the shift asked since, on this thread only */
             double w = F.want;
             F.next += w - F.shift;
@@ -160,6 +164,8 @@ double frame_clock_tick_ref(void)
     b = F.fires;
     return a == b ? r : 0.0;
 }
+
+long frame_clock_laid(void) { return F.laid; }
 
 void frame_clock_init(void)
 {

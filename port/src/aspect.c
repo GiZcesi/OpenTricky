@@ -89,13 +89,6 @@ int aspect_fov_parse(const char *s, int fallback)
     return fallback;
 }
 
-static const char *const k_menus_name[ASPECT_MENUS_COUNT] = { "16:9", "4:3" };
-
-const char *aspect_menus_name(int mode)
-{
-    return (mode >= 0 && mode < ASPECT_MENUS_COUNT) ? k_menus_name[mode] : k_menus_name[ASPECT_MENUS_DEFAULT];
-}
-
 int aspect_menus_parse(const char *s, int fallback)
 {
     if (!s || !s[0]) return fallback;

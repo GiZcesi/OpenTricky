@@ -179,18 +179,6 @@ void controls_keep_essential(ControlMap *m)
     }
 }
 
-void controls_to_settings(const ControlMap *m, Settings *s)
-{
-    int i;
-    char name[32];
-    for (i = 0; i < CTL_COUNT; i++) {
-        key_name(m->key[i], name, sizeof name);
-        settings_set(s, S_KEY_FIRST + i, name[0] ? name : "None");
-    }
-    for (i = 0; i < CTL_PAD_COUNT; i++)
-        settings_set(s, S_PAD_FIRST + i, k_pad[m->pad[i] < PAD_COUNT ? m->pad[i] : 0].ini);
-}
-
 /* ── The live mapping ──────────────────────────────────────────────── */
 
 static SRWLOCK s_lock = SRWLOCK_INIT;

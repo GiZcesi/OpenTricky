@@ -47,7 +47,6 @@ void controls_defaults(ControlMap *m);
 /* The bindings of settings.ini ([Keyboard] and [Controller], settings.h),
  * one per control in the order above; a key name not known is None. */
 void controls_from_settings(ControlMap *m, const struct Settings *s);
-void controls_to_settings(const ControlMap *m, struct Settings *s);
 /* Cross and Start without a keyboard key get their default one (Space,
  * Enter) back if it is free; one line in the log. */
 void controls_keep_essential(ControlMap *m);

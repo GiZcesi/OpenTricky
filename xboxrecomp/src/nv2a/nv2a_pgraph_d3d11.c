@@ -692,6 +692,7 @@ void pgraph_d3d11_report_ignored(void)
  * the periodic [LIVE-PB] stats (the process is usually killed, so an atexit
  * report alone would never be seen). */
 #define NV2A_PASS_TAG_MAGIC 0x5358u     /* PASS_TAG_MAGIC, port/src/pass_tags.h */
+int d3d8_HostNoDraw(void);              /* d3d8_device.c: a hidden game draws nothing, in every build */
 #define NOP_HIST_SLOTS 64
 static struct {
     unsigned long long total, other, tags, tag_type[4];
@@ -2262,6 +2263,10 @@ static IDirect3DTexture8 *tex_upload_impl(IDirect3DDevice8 *dev, int stage)
                 g_pg.tex[stage].light = light;
                 g_pg.tex[stage].lkey = lkey;
                 texcache_put(offset, fmt, sig, tex, job, gate, light, lkey);
+                if (job && hdtex_ready(job)) {      /* there already (the HD HUD's fonts): this draw has it */
+                    IDirect3DTexture8 *now = texcache_find(offset, fmt, sig);
+                    if (now) tex = now;
+                }
             }
         }
     }
@@ -7407,6 +7412,14 @@ int pgraph_d3d11_method(int subchannel, uint32_t method, uint32_t param)
 
     /* ── Draw Begin/End ── */
     case NV097_SET_BEGIN_END:
+        if (param == 0 && d3d8_HostNoDraw()) {
+            /* A hidden game draws nothing; the draw counted (the image's end comes as before) */
+            if (g_pg.idx_count || (g_pg.in_draw && g_pg.inline_count)) g_pg.draws_since_present++;
+            idx_reset();
+            g_pg.in_draw = 0;
+            if (g_occ_njob) occ_between_draws();
+            return 1;
+        }
         if (param == 0) {
             /* END: submit accumulated vertices */
             if (g_pg.idx_count) {
@@ -7443,6 +7456,8 @@ int pgraph_d3d11_method(int subchannel, uint32_t method, uint32_t param)
             uint32_t k;
             for (k = 0; k < count; k++)
                 idx_push(start + k);
+        } else if (d3d8_HostNoDraw()) {
+            g_pg.draws_since_present++;          /* a hidden game draws nothing */
         } else {
             draw_arrays(start, count);
         }
@@ -8122,7 +8137,7 @@ int pgraph_d3d11_method(int subchannel, uint32_t method, uint32_t param)
 void pgraph_d3d11_flush(void)
 {
     if (g_pg.in_draw) {
-        submit_draw();
+        if (!d3d8_HostNoDraw()) submit_draw();    /* a hidden game draws nothing */
         g_pg.in_draw = 0;
     }
     g_pg.stats.frames++;

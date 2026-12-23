@@ -46,6 +46,7 @@
 #include "rider_solid.h"
 #include "weather.h"
 #include "../../xboxrecomp/src/kernel/xbox_perf.h"
+#include "../../xboxrecomp/src/kernel/xbox_memory_layout.h"
 extern void (*perf_lookup(unsigned int xbox_va))(void);
 extern void (*frame_clock_lookup(unsigned int xbox_va))(void);
 
@@ -187,8 +188,21 @@ void hook_lockrect_0016B1C0(void)
     }
 }
 
+/* Fork: the Xbox D3D runtime's push-buffer kick: the commands written so far are
+ * the GPU's. The thread that plays the GPU sleeps once it has none left; it is
+ * woken here (xbox_memory_layout.c). Nothing the title sees changes. */
+void sub_0016B440(void);
+void hook_kick_0016B440(void)
+{
+    sub_0016B440();
+    xbox_pfifo_kicked();
+}
+
 recomp_func_t recomp_lookup_manual(uint32_t xbox_va)
 {
+    /* The push-buffer kick -- see the note above. */
+    if (xbox_va == 0x0016B440u) return hook_kick_0016B440;
+
     /* Xbox D3D8 IDirect3DSurface8::LockRect -- see the note above. */
     if (xbox_va == 0x0016B1C0u) return hook_lockrect_0016B1C0;
 

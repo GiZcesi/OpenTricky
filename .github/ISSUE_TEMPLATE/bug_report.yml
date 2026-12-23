@@ -11,7 +11,15 @@ body:
     id: version
     attributes:
       label: Version
-      description: The version shown in SETTINGS → ADVANCED → About OpenTricky, or the release name (for example 0.1.4).
+      description: The version shown in SETTINGS → ADVANCED → About OpenTricky, or in the name of the zip.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where?
+      description: For a problem online, please also use *Report a problem* in the launcher. It shows you the whole report before anything is sent.
+      options: [Offline game, Online, Launcher]
     validations:
       required: true
   - type: textarea

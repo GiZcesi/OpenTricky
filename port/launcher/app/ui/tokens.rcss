@@ -15,6 +15,11 @@
  * Note: in RCSS, the alpha of rgba() is 0-255.
  */
 body {
+    /* A line between two parts, a thicker one: whole pixels (layout_tokens, main.cpp), so that all of a page's are alike. */
+    --l1: 1dp;
+    --l1-back: -1dp;
+    --l2: 2dp;
+
     /* The theme (the track of the disc image, ot_theme.c). */
     --acc: $acc$;
     --acc-dark: $acc_dark$;
@@ -25,13 +30,18 @@ body {
     --display: $display$;
     --display-style: $display_style$;
     --display-weight: $display_weight$;
+    /* the figures of a long list (kit.rcss, .k-fig): the display face or the text's, one switch (main.cpp, FIGS_GAME) */
+    --figs: $figs$;
+    --figs-style: $figs_style$;
+    --figs-weight: $figs_weight$;
 
     /* Text, three greys under white. */
     --c-white: #ffffff;
     --c-t1: #eceef3;           /* values, labels, button text */
     --c-copy: #c4cbe0;         /* paragraphs */
     --c-t2: #a7afc0;           /* secondary text, links */
-    --c-t3: #6c7589;           /* keys, group titles, arrows, idle tabs */
+    --c-t3: #7a849b;           /* keys, group titles, arrows, idle tabs */
+    --c-rival-red: #ffb3ae;    /* RIVAL on the red of ENEMY */
     --c-t4: #3f475a;           /* PLAY without a disc, a page to come */
     --c-key-ink: #0b0d14;      /* letters on the controller hints */
     --c-key: #dfe3ea;          /* the controller hints' keys */
@@ -64,6 +74,33 @@ body {
     --acc-light-press: $acc_light_press$;
     --acc-dark-press: $acc_dark_press$;
 
+    /* The buttons' plates (kit.rcss). The main action: its fill from top to foot, its lit and its dark edge, its word. */
+    --main-1: #ffe372;
+    --main-2: #ffcb33;
+    --main-3: #eaae1c;
+    --main-lit: #fff3b4;
+    --main-dim: #b17c0c;
+    --main-ink: #171002;
+    /* The others, in steel; and a button with nothing to do for now. */
+    --steel-1: #3f4c6c;
+    --steel-2: #2a3550;
+    --steel-edge: #566589;
+    --steel-lit: #8492b6;
+    --steel-off: #161d2c;
+    --steel-off-edge: #27304480;
+    --steel-off-ink: #667086;
+    /* Gold as a word's colour: the page shown, a first place, what is ahead of you. */
+    --gold: #ffd23c;
+    /* A plate that is on (READY taken, WATCH): green. */
+    --on-1: #23493f;
+    --on-2: #17322c;
+    --on-edge: #3b7a63;
+    --on-lit: #6cbd99;
+    --on-ink: #5fe0a2;
+    /* The thin rules of a list, and the one over a group. */
+    --rule: rgba(255,255,255,26);
+    --rule-top: rgba(255,255,255,70);
+
     /* Rules: one hairline, one control outline (1 dp: RmlUi rounds borders to whole pixels). */
     --line: #242b39;
     --line-ctl: #353d50;
@@ -72,7 +109,36 @@ body {
     --r-s: 2dp;
     --r-m: 6dp;                /* the status labels (the online top bar's) */
 
-    /* Type: five sizes for the text, five for the display face, one for a button in it. */
+    /* Type by role, on the pages of the kit: a text takes the size of what it is, never one of its own. Two faces, three hands.
+     *   the game's face, in capitals (kit.rcss, .gf): where you are, the button that starts, what you have won;
+     *   Inter upright: all that is read, names and codes and figures in lines;
+     *   Inter in spaced capitals: labels, views, steps, the word of a plate you press (the plate leans, its word stands). */
+    --g-page: 29.5dp;      /* a page of the rail, a page's title */
+    --g-box: 24dp;         /* the title of a dialog, of an empty page */
+    --g-name: 24dp;        /* a name as a title */
+    --g-fig1: 115.5dp;     /* a figure: a run finished; */
+    --g-fig2: 55dp;        /* ... the feasts' (a face-off, GET READY, the winner); */
+    --g-fig3: 29.5dp;      /* ... the one big number of a page; */
+    --g-feast: 38dp;       /* ... VS, a step without its medal; */
+    --g-fig4: 18.5dp;      /* ... a card's, a total; */
+    --g-fig5: 18.5dp;      /* ... a place in a row of them, a team's name and its wins */
+    --g-said: 24dp;  /* in a sentence: capitals as high as the text's (main.cpp) */
+    --figs-size: 18.5dp;  /* as --g-val, or as --t-name (main.cpp, FIGS_GAME) */
+    --g-place: 18.5dp;     /* a place in a list */
+    --g-val: 18.5dp;       /* a result in its column, 1ST, 2ND; a rank under a name as a title */
+    --g-rank: 16.5dp;      /* a rank */
+    --t-name: 15dp;  --t-name-b: 16.5dp;  --t-name-n: 13.5dp;   /* a name: in a list, a side block, on a narrow card (700) */
+    --t-place: 15dp;       /* its place, first on its line (800) */
+    --t-val: 13.5dp;       /* a value, a setting, a mark, a count (600, 700) */
+    --t-text: 12dp;  --t-text-b: 13.5dp;   /* a sentence; in a dialog, a line of a list */
+    --t-code: 13.5dp;      /* a code (700, spaced) */
+    --t-block: 11dp;       /* a block's title, a state (800, spaced) */
+    --t-view: 12dp;        /* a view, a step (700, spaced) */
+    --t-lbl: 10.5dp;       /* a small label (600, spaced) */
+    --t-key: 10.5dp;      /* a key's letter (800) */
+    --t-tag: 9dp;          /* a tag (800, spaced) */
+
+    /* Type on the launcher's own pages (HOME, SETTINGS, the dialogs): five sizes for the text, five for the display face, one for a button in it. */
     --fs-xs: 9dp;              /* small capitals in labels */
     --fs-s: 11dp;              /* small capitals: kickers, groups, buttons */
     --fs-m: 12dp;              /* small lines, status labels */
@@ -100,11 +166,9 @@ body {
     --ls-pri: 1.5dp;
     --ls-play: 3dp;
     --ls-xs-back: -1.4dp;
-    --ls-grp-back: -1.8dp;
     --ls-s-back: -1.6dp;
     --ls-m-back: -2dp;
     --ls-pri-back: -1.5dp;
-    --ls-play-back: -3dp;
 
     /* Type and controls in whole pixels: every size above, these heights (--h-), the
      * line inside a control (--lh-) and the margin that centres it (--m-) are set
@@ -126,6 +190,20 @@ body {
     --h-play: 82dp;  --lh-play: 82dp;  --lh-play-off: 80dp;
     --pr-pill: 12dp;  --mr-pb: -8dp;  --p5: 5dp;  --p5-r: 3.6dp;  --p6: 6dp;  --p6-r: 4.6dp;  --p7: 7dp;  --p7-r: 5.6dp;  --p9: 9dp;  --p9-r: 7.6dp;
     --p12: 12dp;  --p15: 15dp;  --p16: 16dp;  --p16-back: -16dp;  --p18: 18dp;
+    /* The kit's plates (kit.rcss): the page's main action, the others, the small ones; their side margins: half of what the lean moves an end by. */
+    --h-kmain: 56dp;  --lh-kmain: 54dp;  --fs-kmain: 24dp;  --m-kmain: 4.94dp;
+    --h-kbtn: 40dp;  --lh-kbtn: 38dp;  --lh-kbg: 38dp;  --fs-kbtn: 12dp;  --m-kbtn: 3.53dp;
+    --h-ksm: 30dp;  --lh-ksm: 28dp;  --fs-ksm: 11dp;  --m-ksm: 2.65dp;
+    --fs-ktall: 13dp;  --lh-ktall: 54dp;
+    --h-kword: 40dp;  --lh-kword: 40dp;  --h-ksub: 36dp;  --lh-ksub: 36dp;  --fs-ksub: 9dp;  --m-fsm: 12dp;  --m-ktwo: 13dp;
+    --kln-x2: 74dp;  --kln-x4: 148dp;  --kln-x8: 296dp;   /* so many lines of settings */
+    --h-kln: 37dp;  --lh-klnk: 37dp;  --lh-klnv: 37dp;  --h-klnl: 41dp;  --lh-klnlk: 41dp;  --lh-klnlv: 41dp;
+    --h-kvw: 30dp;  --lh-kvw: 30dp;
+    --fr: -2dp;  --fr-b: -3dp;   /* the focus ring against its object; over the object's edge line of 1 dp */
+    --pt-kfi: 9dp;  --lh-kfi: 22dp;  --lh-kfh: 40dp;
+    --g-btn: 9dp;    /* between two plates, one over the other */
+    --h-ktag: 15dp;  --lh-ktag: 15dp;  --p-ktag: 5dp;  --p-ktag-r: 4dp;  --ktag-up: -7dp;  --lh-crk: 15dp;
+    --h-otab: 51.9dp;  --lh-otab: 51.9dp;  --m-badge: 17dp;
     --dx-pri: 0px;   /* the main buttons' labels (display face) moved back by half its overhang */
     /* The chamfered panels' inner margin (What's new, the disc panel, the help, the dialogs). */
     --pad-panel: 26dp;

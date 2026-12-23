@@ -474,6 +474,10 @@ int xbox_VerifyViewIntegrity(const char *tag);
  */
 void xbox_pfifo_get_wait(volatile uint32_t *get, uint32_t seen, uint32_t spins);
 
+/* The title's thread, just after it handed commands to the GPU (0x16B440):
+ * wakes the pump if it sleeps. */
+void xbox_pfifo_kicked(void);
+
 /*
  * Called every 1024 rounds by the title's wait for a visibility test's report
  * (generated code, fork pass fix_occlwait.py; always, but XBOX_FIX_OCCLWAIT=0),

@@ -109,12 +109,11 @@ enum {
     S_PAD_FIRST = S_KEY_FIRST + SETTINGS_KEY_CONTROLS,
     /* GAME */
     S_DISC_IMAGE = S_PAD_FIRST + SETTINGS_PAD_CONTROLS, S_SAVE_FOLDER, S_SAVE_PROFILE, S_SAVE_BACKUP,
-    S_PAUSE_IN_BACKGROUND, S_MUTE_IN_BACKGROUND, S_TC_GHOST,
+    S_PAUSE_IN_BACKGROUND, S_MUTE_IN_BACKGROUND,
     /* ADVANCED */
     S_CHECK_UPDATES, S_UPDATE_CHANNEL, S_SKIP_LAUNCHER, S_SHOW_FPS, S_THEME, S_SMOOTH_LEGS, S_SMOOTH_SEAMS, S_LOG_FILE,
     /* hidden */
-    S_SMOOTH_MOTION, S_HD_TEXTURES_MENUS, S_FIX_CULL_WINDING, S_FIX_OCCLUSION,
-    S_FIX_TEX_PASSTHROUGH, S_FIX_GAMMA, S_FIX_KICKWAIT, S_TC_GHOST_OPACITY,
+    S_HD_TEXTURES_MENUS,
     /* hidden, the last one so that no other id moves */
     S_PS_CONTROLLERS,
     SETTINGS_COUNT
@@ -132,6 +131,8 @@ typedef struct Settings {
     /* The keys of the lines ignored at the last read (unknown key, value
      * not valid, line not understood), "Key, Key", "" for none. */
     char ignored[SETTINGS_IGNORED_MAX];
+    /* The lines of the file read that name a setting of the presets, whatever their value (settings_first_start). */
+    int preset_lines;
 } Settings;
 
 /* The table: SETTINGS_COUNT entries, in the order of the ids. */
@@ -166,8 +167,9 @@ int  settings_current_preset(const Settings *s);
 /* ── The first start on a Steam Deck ──
  * With no settings.ini yet (SETTINGS_LOAD_MISSING), the launcher and the game
  * start from the Steam Deck preset instead of the defaults when they run
- * under Wine / Proton on a Steam Deck. Never on Windows, never over a file:
- * a player's choice always stays. */
+ * under Wine / Proton on a Steam Deck. Never on Windows, never over a
+ * player's choice: the launcher also does it over a file that names no
+ * setting of the presets yet (settings_first_start). */
 typedef struct SettingsPlatform {
     int  wine;                  /* under Wine / Proton (ntdll has wine_get_version) */
     char vendor[64];            /* DMI sys_vendor (or board_vendor); "" = not read */
@@ -185,6 +187,11 @@ void settings_platform_probe(SettingsPlatform *p, const char *root);
  * SteamDeck=0: never. The screen size alone never counts. `why` gets a short
  * English reason, for the log. */
 int  settings_first_start_preset(const SettingsPlatform *p, char *why, size_t why_sz);
+
+/* 1 when nothing was chosen yet among the settings of the presets: no file, or a file of this version that names none of them (another
+ * program's, made before the first start: RecompLauncher's has [Meta] and Check for updates). `load`: what settings_load answered. A
+ * file written by the launcher names them all: once. */
+int  settings_first_start(const Settings *s, int load);
 
 /* ── The file ── */
 enum {

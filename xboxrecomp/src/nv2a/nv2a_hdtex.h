@@ -16,8 +16,10 @@
  * Variables:
  *   XBOX_HD_HUD=1               the race HUD from the HD HUD the game ships
  *                               (hd-hud beside the executable; or a folder),
- *                               at x2, with or without a pack, which then
- *                               never gives its own HUD files;
+ *                               at x2, and every text of the game with
+ *                               letters drawn from outlines
+ *                               (nv2a_hudfont.h), with or without a pack,
+ *                               which then never gives its own HUD files;
  *                               0 / empty = off (nv2a_hdtex.c, "The shipped
  *                               HD HUD")
  *   XBOX_HD_TEXTURES=<dir>      the pack folder (or a folder above its
@@ -58,8 +60,12 @@ void hdtex_set_builtin_index(const char *text, size_t len);
  * bloom, nv2a_pgraph_d3d11.c). */
 uint64_t hdtex_key(const uint8_t *level0, uint32_t n0);
 
-/* 1 when replacement is on (reads the variables and the index once). */
+/* 1 when replacement is on. Its first call reads the variables and the index, and has the HD HUD's fonts drawn: the game
+ * makes it before its other threads start. */
 int hdtex_on(void);
+/* 1 when the HD HUD is on with its letters (XBOX_HD_HUD's folder usable): an image whose gate asks for them has
+ * them; 0: the game's own letters, whatever the gate. */
+int hdtex_hud_letters(void);
 
 /* Loading an HD texture: a worker thread reads and decodes it while the
  * game's own texture is drawn (XBOX_HD_TEXTURES_SYNC=1: at once, on the
@@ -73,7 +79,7 @@ typedef struct HdJob HdJob;
  * (see build). The bytes are only read during the call. *gate: -1, or, with
  * the per-image gate on, HDTEX_GATE_FONT for a font and HDTEX_GATE_HUD for a
  * HUD atlas: the cache then keeps the title's texture beside the HD one and
- * binds the one hdtex_gate_now says, image by image. */
+ * binds the one hdtex_gate_now says, image by image. A font of the HD HUD: a finished job. */
 HdJob *hdtex_request(const uint8_t *level0, uint32_t n0, uint32_t w, uint32_t h, uint32_t levels, int *gate);
 
 /* The per-image gate of the HUD's HD pictures. The game says, in the
@@ -81,15 +87,20 @@ HdJob *hdtex_request(const uint8_t *level0, uint32_t n0, uint32_t w, uint32_t h,
  * nv2a_pgraph_d3d11.h PGRAPH_HDGATE_TAG_MAGIC), whether that image shows its
  * fonts and its HUD atlases HD: bit HDTEX_GATE_FONT, bit HDTEX_GATE_HUD.
  * The translator hands the bits over as it reaches the marker, so each image
- * is drawn with its own answer. hdtex_set_frame_gate(1) turns it on (the
- * game, before its first image; until the first marker: atlases HD, fonts
- * not); off, everything is HD. hdtex_configured: XBOX_HD_TEXTURES or
+ * is drawn with its own answer. With the HD HUD the fonts are HD in every
+ * image: the gate still says it, and tells a pack's fonts and the atlases
+ * apart. hdtex_set_frame_gate(1) turns it on (the game, before its first
+ * image; until the first marker: atlases HD, fonts too with the HD HUD, a
+ * pack's not); off, everything is HD. hdtex_configured: XBOX_HD_TEXTURES or
  * XBOX_HD_HUD set (nothing read). Pump thread, except the two set-up calls. */
 enum { HDTEX_GATE_FONT = 0, HDTEX_GATE_HUD = 1 };
 int  hdtex_configured(void);
 void hdtex_set_frame_gate(int on);
 void hdtex_frame_gate(unsigned bits);
 int  hdtex_gate_now(int kind);
+
+/* 1 = finished: hdtex_collect takes it now (the texture's first draw already has it). */
+int hdtex_ready(const HdJob *job);
 
 /* 0 = not ready yet. 1 = finished and the job is gone: *tex is the HD texture
  * (the caller's reference, NULL if it could not be loaded) and *gpu_bytes its

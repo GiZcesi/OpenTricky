@@ -29,11 +29,11 @@ body {
 
 /* ── Components ── */
 /* The display face (the logo's): titles, PLAY. */
-.h-display, .logo .word, .play span, .title, .box .dh, .side .otb span, .news h3, .btn.pri, .mbtn.pri {
+.logo .word, .play span, .title, .box .dh, .side .otb span, .news h3, .btn.pri, .mbtn.pri {
     font-family: var(--display); font-style: var(--display-style); font-weight: var(--display-weight);
 }
 /* A panel: matte, chamfered, no outline (as the online panels). */
-.surface, .news, .help, .box {
+.news, .help, .box {
     decorator: ninepatch(ch-out, ch-in, 16dp);
     image-color: var(--c-panel);
 }
@@ -57,7 +57,9 @@ body {
 .dot.bad { background-color: var(--c-bad); }
 /* Slanted buttons (the online's): the box leans, its label stands. */
 .btn, .mbtn { transform: skew(-8deg, 0deg); border-radius: var(--r-s); tab-index: auto; nav: auto; }
+/* A word stands on its leaning plate, everywhere (as kit.rcss .kt); the game's face (the main action's) leans by itself. */
 .btn > span, .mbtn > span { display: inline-block; transform: skew(8deg, 0deg); margin-right: var(--ls-s-back); }
+
 .btn.pri, .mbtn.pri { background-color: var(--acc); border-color: var(--acc); color: var(--play-text); letter-spacing: var(--ls-pri); }
 .btn.pri > span, .mbtn.pri > span { margin-right: var(--ls-pri-back); position: relative; left: var(--dx-pri); }   /* the display face leans (layout_tokens) */
 /* A centred label of spaced capitals gives back the space after its last letter (RmlUi spaces every letter,
@@ -104,7 +106,7 @@ body {
 .side img.emblem { position: absolute; left: 13dp; top: 18dp; width: 50dp; height: 50dp; }
 .side .otb { position: absolute; left: 15dp; top: 20dp; width: 46dp; height: 46dp; }
 .side .otb img { width: 46dp; height: 46dp; }
-.side .otb span { position: absolute; left: 0; top: 9dp; width: 46dp; text-align: center; font-size: var(--fs-h); color: var(--c-white); }
+.side .otb span { position: absolute; left: 0; top: 0; width: 46dp; height: 46dp; line-height: 46dp; text-align: center; font-size: 19.5dp; color: var(--c-white); }
 .nav {
     position: absolute; left: 15dp; width: 46dp; height: 46dp; border-radius: var(--r-m);
     tab-index: auto; nav: auto;
@@ -128,6 +130,8 @@ body {
 #notes-link { nav-right: none; }
 
 /* ── Status labels at the top: the disc image, the version (the online top bar's shape) ── */
+/* its words stand on one row of pixels (ot_words.h; kit.rcss, Words on one line) */
+.pill { words: line; }
 .pill {
     position: absolute; top: 27dp; height: var(--h-pill); line-height: var(--lh-pill); padding: 0 var(--pr-pill);   /* centred on the emblem (43dp) */
     box-sizing: border-box;
@@ -243,7 +247,7 @@ body {
 .news .k .v { display: inline; text-transform: none; }   /* the version as written everywhere: v0.1.4 */
 .news h3 { font-size: var(--fs-d3); line-height: 36dp; letter-spacing: 0.5dp; color: var(--c-white); margin-top: 4dp; }
 .news .sec { display: flex; align-items: center; font-size: var(--fs-xs); letter-spacing: var(--ls-grp); color: var(--c-t3); margin: 14dp 0 6dp 0; height: 14dp; line-height: 14dp; }
-.news .sec .rule { flex: 1; height: 1dp; margin-left: 12dp; background-color: var(--line); }
+.news .sec .rule { flex: 1; height: var(--l1); margin-left: 12dp; background-color: var(--line); }
 .news li { font-size: var(--fs-body); line-height: 24dp; color: var(--c-copy); padding-left: 16dp; }
 .news li .bl { position: absolute; margin-left: -14dp; margin-top: 10dp; width: 4dp; height: 4dp; background-color: var(--c-t3); }
 .news .lnk { display: inline-block; margin: 14dp -6dp 0 -6dp; padding: 2dp 6dp; border-radius: var(--r-s); font-size: var(--fs-s); color: var(--c-t1); tab-index: auto; nav: auto; }
@@ -257,7 +261,7 @@ body {
 .news .ulnk { display: inline-block; height: var(--h-ubtn); line-height: var(--lh-ubtn); margin-left: 12dp; padding: 0 8dp; margin-right: -8dp; border-radius: var(--r-s); font-size: var(--fs-s); color: var(--c-t2); tab-index: auto; nav: auto; }
 .news .ulnk:focus-visible, .news .ulnk:hover { color: var(--c-white); }
 
-/* The disc panel (no good disc image: N1 first start, N2 not found, N3 wrong disc). */
+/* The disc panel (no good disc image: first start, not found, wrong disc). */
 .news.discp { height: auto; padding: var(--pad-panel); padding-bottom: 28dp; }
 .discp .lbar { position: absolute; left: 0; top: 0; bottom: 16dp; width: 3dp; background-color: var(--c-warn); }
 .discp.bad .lbar { background-color: var(--c-bad); }
@@ -294,7 +298,7 @@ body {
 .foot .l:hover, .foot .l:focus-visible { color: var(--c-white); }
 .foot .kf { color: var(--c-t3); }
 /* a rule between two links, 16 dp from each text (6 dp of the link's padding + 10) */
-.foot .sep { display: inline-block; vertical-align: top; width: 1dp; height: var(--h-sep); margin: 0 10dp 0 10dp; margin-top: var(--m-sep); background-color: var(--line-ctl); }
+.foot .sep { display: inline-block; vertical-align: top; width: var(--l1); height: var(--h-sep); margin: 0 10dp 0 10dp; margin-top: var(--m-sep); background-color: var(--line-ctl); }
 .foot .fin { position: absolute; top: 0; height: var(--h-foot); left: -76dp; width: 1280dp; }   /* stage-aligned (set in code) */
 /* When the stage starts under the sidebar (16:10, 16:9 windows), the strip
  * reaches over the sidebar's bug button: only its links and buttons take the mouse. */
@@ -345,7 +349,7 @@ body {
 
 .rows { position: absolute; left: 136dp; right: 536dp; top: 200dp; height: 536dp; overflow-y: auto; padding-right: var(--p16); }
 .grp { display: flex; align-items: center; font-size: var(--fs-xs); letter-spacing: var(--ls-grp); color: var(--c-t3); margin: 16dp 0 4dp 0; height: 14dp; line-height: 14dp; }
-.grp .rule { flex: 1; height: 1dp; margin-left: 12dp; background-color: var(--line); }
+.grp .rule { flex: 1; height: var(--l1); margin-left: 12dp; background-color: var(--line); }
 .row {
     position: relative; height: var(--h-row); line-height: var(--lh-row); padding: 0 14dp;
     font-size: var(--fs-l); color: var(--c-t1);
@@ -425,6 +429,7 @@ scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc { height: 0; 
 /* The PS2 buttons' pictures (their own proportions, 19 to 41 dp wide at 22 dp high), centred in one box. */
 .crow .cib { position: absolute; left: 14dp; top: var(--m-ab); width: 42dp; height: var(--h-ab); line-height: var(--h-ab); text-align: center; }
 .crow .ci { display: inline-block; vertical-align: top; height: var(--h-ab); }
+.crow .ci.wide { width: 29.5dp; height: 15.8dp; margin-top: 3dp; }      /* R1, L1: 40 pixels at 1080p */
 .crow .cl { position: absolute; left: 62dp; font-size: var(--fs-l); color: var(--c-t1); }
 .cell {
     position: absolute; top: var(--m-cell); height: var(--h-cell); line-height: var(--lh-cell); border-radius: var(--r-s); text-align: center; box-sizing: border-box;

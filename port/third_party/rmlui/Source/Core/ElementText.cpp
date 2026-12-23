@@ -171,7 +171,7 @@ void ElementText::OnRender()
 		generated_decoration = decoration_property;
 	}
 
-	const Vector2f translation = GetAbsoluteOffset();
+	const Vector2f translation = GetAbsoluteOffset() + Vector2f(float(ink_shift), float(line_shift)); // OpenTricky: line_shift, ink_shift
 
 	bool render = true;
 

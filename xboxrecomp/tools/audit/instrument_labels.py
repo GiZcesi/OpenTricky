@@ -13,9 +13,8 @@ and cost nothing to re-aim.
 Measured: 69,683 labels instrumented, no measurable runtime cost when nothing
 is armed (draws 7,688 vs a 7,730 baseline, inside run-to-run variance).
 
-Idempotent -- a file that already includes recomp_probe.h is left alone, so it
-is safe to run after every splice.  recover_batch.py and relift.py call it
-automatically; run it by hand only after hand-editing a generated file.
+Idempotent -- a file that already includes recomp_probe.h is left alone.
+fork_regen.sh runs it.
 
     python instrument_labels.py              # all generated files
     python instrument_labels.py recomp_0003.c
