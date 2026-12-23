@@ -3,8 +3,9 @@
 <h1 align="center">OpenTricky</h1>
 
 <p align="center">
-  <b>SSX Tricky on PC, with online play.</b><br>
-  The original game, rebuilt as a real PC program: ride online in rooms of up to 6, for first place or for the best score, chase the leaderboards and their ghosts, and dress your riders in the Workshop. It fills any screen, runs at high frame rates and plays from your own disc.
+  <b>The PC port SSX Tricky never got, now with online play.</b><br>
+  The original game, recompiled to run natively on your PC, from your own disc. It is not an emulator.<br>
+  Online rooms for up to 6 riders, ghosts and leaderboards, any screen, high frame rates and a real launcher.
 </p>
 
 <p align="center">
@@ -15,12 +16,12 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/GiZcesi/OpenTricky/releases/latest"><b>Download the latest version</b></a> · <a href="#install-and-play">How to install</a>
+  <a href="https://github.com/GiZcesi/OpenTricky/releases/latest"><b>Download the latest version</b></a> · <a href="#install-and-play">How to install</a> · <a href="CHANGELOG.md">What's new</a> · <a href="https://opentricky.com/faq">FAQ</a>
 </p>
 
 <p align="center">
-  <img width="49%" alt="The starting line of an online Showoff, three riders against three" src="https://opentricky.com/img/game/shots/starting-line-teams.jpg" />
-  <img width="49%" alt="A Showoff at sunset, in front of a snowy mountain" src="https://opentricky.com/img/game/shots/showoff-sunset.jpg" />
+  <img width="49%" alt="Riding down Mesablanca at sunset" src="https://github.com/user-attachments/assets/730af3cb-192e-4383-9518-7ed4474719bb" />
+  <img width="49%" alt="Jumping above Tokyo Megaplex at night" src="https://github.com/user-attachments/assets/c170d174-e8dd-491a-9ad1-54dc1adf8032" />
 </p>
 
 > [!IMPORTANT]
@@ -28,31 +29,45 @@
 
 ## What you can do
 
-**Ride online** (public beta, [more below](#online-public-beta))
-- Join a public room or open your own, for up to 6 riders. A friend's code lets you in as a guest, with no account.
-- Ride a World Circuit with elimination, a single race, or a Showoff, where the best score wins.
-- Play a Showoff in teams, two or three of them, with a podium for the winners.
-- Watch the others when you'd rather not race.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img alt="The track vote of an online room, with its six riders" src="docs/images/online.jpg" />
+      <p><b>Ride online, up to 6 riders</b><br>
+      A World Circuit with its heats, a single race or a Showoff. Join a public room, or send your friends a code: they can come as guests, with no account.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img alt="The podium of a Showoff between three teams" src="docs/images/teams.jpg" />
+      <p><b>Team up in Showoff</b><br>
+      Two teams, or three. Every rider's score counts for the team, each team can have its own clock, and the winners take the podium together.</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img alt="Racing a ghost on Snowdream, eight metres behind it" src="docs/images/ghost.jpg" />
+      <p><b>Chase the records</b><br>
+      Every track has its leaderboards, in Time Challenge and in Showoff. Watch any run, or race its ghost. A new challenge starts every Monday.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img alt="Eddie in the Workshop, with his outfits" src="docs/images/workshop.jpg" />
+      <p><b>Dress your riders</b><br>
+      Outfits, boards and colours in the Workshop, or your own designs. The players in your room see them too.</p>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2">
+      <img alt="Elysium Alps on an ultrawide screen" src="docs/images/ultrawide.jpg" />
+      <p><b>Made for your PC</b><br>
+      Any resolution, ultrawide too, at 60 FPS as in the original game or higher. Xbox, PlayStation or other controllers and the keyboard, with everything remappable. Smoother edges, soft shadows, a longer draw distance and an HD HUD are there if you want them.</p>
+    </td>
+  </tr>
+</table>
 
-**Chase the records**
-- Every track has leaderboards, in Time Challenge and in Showoff. Watch a run, or race its ghost.
-- A new challenge starts every Monday, with its own leaderboard.
-- Your profile shows your ranks, your medals and your best runs.
-
-**Dress your riders**
-- In the Workshop, choose each rider's outfit, board and colours, or bring in your own designs.
-
-**Play it on your PC**
-- All of the original game is there, fog, lens flares, colours and 5.1 sound included.
-- It fills any screen, ultrawide too, at 60 FPS as in the original game or higher.
-- Use an Xbox, PlayStation or other controller, or the keyboard. The controls are the original PS2 ones, and you can remap them all.
-- Turn on smoother edges, soft shadows, a longer draw distance or an HD HUD. The *Original Xbox* preset turns them all off at once.
+All of the original game is there, fog, lens flares, colours and 5.1 sound included, and the *Original Xbox* preset turns every extra off at once.
 
 ## Latest: 0.1.10
 
-- **Needed to play online**: 0.1.9 can no longer join.
-- **Fixes**: resets in an online Race put you back where you last touched the course, and riders with a poor connection show close to where they really are. Offline too, the frames come at even intervals with a frame rate limit and no *VSync*, and a trick's points fly to the score as in the original game.
-- **New**: Showoff rooms can play in teams, each rider or team can have its own clock, you can race the ghost of a leaderboard run, *RECORDS* has five tabs and every player has a profile, and a new challenge starts every Monday.
+Teams in Showoff rooms, ghosts to race, a new challenge every Monday, *RECORDS* in five tabs and a profile for every player. Race resets put you back where you last touched the course. 0.1.9 can no longer play online. [Everything that changed](CHANGELOG.md)
 
 ## Install and play
 
@@ -70,18 +85,18 @@
 
 ## Online (public beta)
 
-Online play is in **public beta**: the launcher's *Online* switch carries a *Beta* label, so expect rough edges.
-
-- **You need** Windows 10 or 11, your own disc image, an internet connection and the latest version of OpenTricky: only the latest version is accepted, and a room opened by another version can't be joined. A Discord account signs you in, or a friend's room code lets you join as a guest, with no account.
-- **To get in**, switch the launcher from *Offline* to *Online*, then choose *Continue with Discord* (your browser opens, then you come back to the launcher) or enter a room code and a name. You stay signed in for 7 days. OpenTricky asks Discord only for your basic identity, never your e-mail, servers or friends.
-- **What is there**: a hub of public rooms with their ping, private rooms by code, up to 6 riders, World Circuit with elimination (or for fun), single races and Showoff (in teams too), a track vote, watching without racing, results and podium in the launcher (then everyone is back on the starting line), a host who starts the event and can remove a player, the Workshop (outfit, board and colours for each rider, and your own designs), Time Challenge and Showoff leaderboards for each track, with replays and ghosts, a weekly challenge, profiles, friends and rivalries, and your Discord status with *Ask to Join*.
-- **The beta's leaderboards will be reset when online leaves beta**; runs made since 0.1.10 may stay.
-- **Privacy**: what is kept about you, and how to have it deleted, is on [opentricky.com/privacy](https://opentricky.com/privacy). What the launcher sends, online and offline: [opentricky.com/faq](https://opentricky.com/faq).
-- **Reporting a problem**: *Report a problem* in the launcher shows you the whole report before anything is sent.
+- **To get in**, switch the launcher from *Offline* to *Online*, then sign in with Discord, or enter a friend's room code and a name. OpenTricky asks Discord only for your basic identity, never your e-mail, servers or friends.
+- **You need** Windows 10 or 11 and the latest version: only the latest version is accepted.
+- **It's a beta**, so expect rough edges. The leaderboards will be reset when online leaves beta; runs made since 0.1.10 may stay.
+- **Privacy**: what is kept about you, and how to have it deleted, is on [opentricky.com/privacy](https://opentricky.com/privacy).
 
 ## Controls and settings
 
-The game uses the **original PS2 layout**. Everything can be remapped in the launcher's **Controls** tab.
+The game uses the **original PS2 layout**, and everything can be remapped in the launcher. `Alt+Enter` or `F11` switches between window and fullscreen, `F12` takes a screenshot.
+Every setting is explained in the [**Settings guide**](https://opentricky.com/settings).
+
+<details>
+<summary>The default buttons and keys</summary>
 
 | PS2 button | Controller | Keyboard |
 |---|---|---|
@@ -92,33 +107,20 @@ The game uses the **original PS2 layout**. Everything can be remapped in the lau
 | L3 (press the left stick) | Left stick press | `X` |
 | Left stick and D-pad | Left stick and D-pad | Arrow keys |
 
-In the game window: `Alt+Enter` or `F11` for window / fullscreen, `F12` for a screenshot, `Alt+F4` to quit.
-
-Three presets set the main ones at once: **Recommended** (the default), *Original Xbox* (60 FPS, every *Graphics* option at its original value) and *Steam Deck* (1280×800, 60 FPS).
-Every setting is explained in the [**Settings guide**](https://opentricky.com/settings).
+</details>
 
 ## How it works
 
-OpenTricky runs *SSX Tricky* (2001) natively on Windows. It is not an emulator: the game's own Xbox code is translated to C with
-[xboxrecomp](https://github.com/sp00nznet/xboxrecomp) and compiled into an ordinary Windows program, and the Xbox's graphics, sound and input chips
-are reimplemented on Direct3D 11, XAudio2, XInput and SDL.
-
-## Known issues
-
-| Problem | What to do |
-|---|---|
-| **Online, other riders are shown where they are predicted to be**: after a sudden change (a jump, a fall, a hard hit), a rider can look a little off its real path for a moment. | Nothing to do. |
-| **Online, the place shown can stay put for a few seconds** where the game's own progress measure doesn't advance (a stretch of Garibaldi), as in the original game. | Nothing to do. |
-| **Online, another rider can look slightly turned for a moment** while it gets up from a fall and, at one place of Tokyo Megaplex, look as if it began to fall. | Nothing to do. |
-| **Without VSync, above 60 FPS, motion is less even** than with *VSync* on, even at a higher frame rate (most of all with *Frame rate limit* at *Unlimited*). | Keep *VSync* on (the default): it adds very little input delay. |
-| **Above 60 FPS, the controls respond one game step later** (about 17 ms). | Set *Frame rate limit* to *60 (Xbox)* for the original game's exact timing. |
-
-The full list, with the details: [opentricky.com/known-issues](https://opentricky.com/known-issues).
+OpenTricky is a static recompilation: the game's own Xbox code is translated to C with [xboxrecomp](https://github.com/sp00nznet/xboxrecomp) and compiled into an ordinary Windows program, and the Xbox's graphics, sound and input chips are reimplemented on Direct3D 11, XAudio2, XInput and SDL.
 
 ## Help
 
 - **Questions** about disc images, saves, updates, frame rates, controllers or the Steam Deck: the [**FAQ**](https://opentricky.com/faq).
 - **A bug?** Open an [issue](https://github.com/GiZcesi/OpenTricky/issues/new/choose) or post in #bug-reports on the [Discord](https://discord.gg/r38sThsqnj), with the zip from *Settings → Advanced → Bug report → Prepare…* (also offered after a crash). Nothing is ever sent by itself.
+
+## Known issues
+
+They are listed on [**opentricky.com/known-issues**](https://opentricky.com/known-issues), with what to do for each.
 
 ## Building from source
 
