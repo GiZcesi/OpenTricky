@@ -2,6 +2,19 @@
 
 All notable changes to OpenTricky. Versions follow [Semantic Versioning](https://semver.org/); `-unstable` marked the test releases before 0.1.4, the first stable one.
 
+## [0.1.11] — 2026-12-24
+
+A lap of Tokyo Megaplex you had ridden online could go uncounted: this is fixed. In a Showoff in teams, your score is in your team's colour, and *RECORDS* is simpler. **This version is needed to play online**: 0.1.10 can no longer join.
+
+### Fixed
+- **Online, the laps of Tokyo Megaplex**: a lap you had ridden could go uncounted. You then had one more to ride than the others, and lost your place. It happened when the game moved the rider to another path at the very moment they passed the lap's checkpoint. That checkpoint now counts.
+- **Online, a room that no longer plays in teams**: after a Showoff in teams, the names of the teams stayed over the starting line when the host chose another event.
+
+### Changed
+- **Showoff in teams**: your score, at the top right, is in the colour of your team. When you watch, it is in the colour of the rider you follow.
+- **RECORDS** is simpler: four tabs, *THIS WEEK*, *TRACKS*, *RIVALS* and *LATEST*, and two filters, *WORLD* and *FRIENDS*. It opens on *WORLD* every time. The *ONLINE* tab is hidden for now and will be back; your riders' ranks are in *PROFILE*, and your points keep counting. The players you raced with are in *PROFILE* too, under *RIVALRIES*.
+- **PROFILE**, and the picture *SHARE* copies: *MEDALS* is now called *SHOWOFF MEDALS*, because that is where they come from.
+
 ## [0.1.10] — 2026-12-23
 
 A reset in an online Race puts you back where you last touched the course, and riders with a poor connection show close to where they really are. The HUD has the game's own lettering, sharp, and a trick's points fly as in the original game. New: Showoff rooms can play in teams, each rider or team there can have its own clock and you can race the ghost of a leaderboard run. *RECORDS* has five tabs and every player has a profile, and a new challenge starts every Monday. **This version is needed to play online**: 0.1.9 can no longer join.

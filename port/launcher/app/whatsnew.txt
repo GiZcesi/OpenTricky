@@ -1,14 +1,12 @@
 <!-- launcher
-version: 0.1.10
-title: Teams and Records
-card: garibaldi
-fixes: Race resets: back where you last touched the course
-fixes: Online: laggy riders now show close to where they are
-new: Showoff rooms: TEAMS, and a clock for each rider or team
-new: THIS WEEK: a new challenge every Monday, one open now
-new: RACE GHOST: ride against a run of the leaderboards
-new: RECORDS in five tabs, and a PROFILE for every player
-new: Needed to play online: 0.1.9 can no longer join
+version: 0.1.11
+title: Tokyo and Team Colours
+card: tokyo
+fixes: Tokyo Megaplex online: a lap could go uncounted
+fixes: Team names no longer stay in a room without teams
+new: Showoff in teams: your score in your team's colour
+new: RECORDS made simpler: four tabs, WORLD or FRIENDS
+new: Needed to play online: 0.1.10 can no longer join
 -->
 This file is the "What's new" block of the installed version, built into
 OpenTricky.exe (the launcher shows it without a network). The release zip

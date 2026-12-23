@@ -65,9 +65,9 @@
 
 All of the original game is there, fog, lens flares, colours and 5.1 sound included, and the *Original Xbox* preset turns every extra off at once.
 
-## Latest: 0.1.10
+## Latest: 0.1.11
 
-Teams in Showoff rooms, ghosts to race, a new challenge every Monday, *RECORDS* in five tabs and a profile for every player. Race resets put you back where you last touched the course. 0.1.9 can no longer play online. [Everything that changed](CHANGELOG.md)
+A lap of Tokyo Megaplex you had ridden online could go uncounted: this is fixed. In a Showoff in teams, your score is in your team's colour, and *RECORDS* is simpler. 0.1.10 can no longer play online. Since 0.1.10: teams in Showoff rooms, ghosts to race, a new challenge every Monday and a profile for every player. [Everything that changed](CHANGELOG.md)
 
 ## Install and play
 
