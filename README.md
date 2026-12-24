@@ -65,9 +65,9 @@
 
 All of the original game is there, fog, lens flares, colours and 5.1 sound included, and the *Original Xbox* preset turns every extra off at once.
 
-## Latest: 0.1.11
+## Latest: 0.1.12
 
-A lap of Tokyo Megaplex you had ridden online could go uncounted: this is fixed. In a Showoff in teams, your score is in your team's colour, and *RECORDS* is simpler. 0.1.10 can no longer play online. Since 0.1.10: teams in Showoff rooms, ghosts to race, a new challenge every Monday and a profile for every player. [Everything that changed](CHANGELOG.md)
+If the relay between players fails during a race, the game finds another way and the race goes on: a player who can't be reached has 15 seconds to come back, instead of 5. After changing rooms, you no longer end up riding alone. In a Showoff in teams, the place on screen is your team's. At Tokyo Megaplex, the camera always follows your rider. 0.1.11 can no longer play online. Since 0.1.10: teams in Showoff rooms, ghosts to race, a new challenge every Monday and a profile for every player. [Everything that changed](CHANGELOG.md)
 
 ## Install and play
 

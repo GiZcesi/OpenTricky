@@ -2,6 +2,20 @@
 
 All notable changes to OpenTricky. Versions follow [Semantic Versioning](https://semver.org/); `-unstable` marked the test releases before 0.1.4, the first stable one.
 
+## [0.1.12] — 2026-12-24
+
+If the relay between players fails during a race, the game finds another way and the race goes on: a player who can't be reached has 15 seconds to come back, instead of 5. After changing rooms, you no longer end up riding alone. In a Showoff in teams, the place on screen is your team's. At Tokyo Megaplex, the camera always follows your rider. **This version is needed to play online**: 0.1.11 can no longer join.
+
+### Fixed
+- **Online, a relay that fails during a race**: the games of a room talk to each other through a relay. When it stopped answering, your game had 5 seconds to find its way back, then you were out of the race. If the relay between players fails during a race, the game now finds another way and the race goes on. A player who can't be reached has 15 seconds to come back, and their race counts.
+- **Online, a game that stops just before the finish line**: its rider could cross the line alone and be ranked, with a time nobody rode. It no longer is.
+- **Online, after changing rooms**: when riders had dropped out of a race in the room you left, a race in the next room could start without some of its players, even the host, and you rode alone.
+- **Online, Tokyo Megaplex**: the camera always follows your rider.
+
+### Changed
+- **Showoff in teams**: the place at the top left is your team's, among the teams, instead of your own among all the riders. When you watch, it is the place of the team of the rider you follow.
+- **Standings**, while you watch a race (hold *Square*, or *X*): redrawn, with each rider's time, gap or score. With teams, each team has its total, with its riders under it.
+
 ## [0.1.11] — 2026-12-24
 
 A lap of Tokyo Megaplex you had ridden online could go uncounted: this is fixed. In a Showoff in teams, your score is in your team's colour, and *RECORDS* is simpler. **This version is needed to play online**: 0.1.10 can no longer join.

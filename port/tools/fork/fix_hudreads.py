@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Fork pass: route the race HUD's reads of a place and a distance to go.
 
-Three reads of the race HUD go through the macros of port/src/recomp/hud_reads.h:
+Five reads of the race HUD go through the macros of port/src/recomp/hud_reads.h:
   - HUD_DrawRaceOverlay sub_000C6730, the place it draws (0x000C67D3:
-    `mov edi, [ebx+0x140]`, the view's rider) -> HUD_READ_PLACE(ebx);
+    `mov edi, [ebx+0x140]`, the view's rider) -> HUD_READ_COUNTER(ebx), and in
+    its tail sub_000C6F59 the "/N" under it (0x000C6F6F: `mov al, [edx+0x88]`,
+    the race; the view's rider at +0x2C of the frame) -> HUD_READ_COUNTER_OF;
   - the progress gauge's update sub_000C3EA0: the place of the view's rider
     (0x000C438C: `mov eax, [ebx+0x140]`) -> HUD_READ_PLACE(ebx), and its two
     calls of the distance to go 0x31FC0 (the view's rider at 0x000C42B2, each
@@ -23,7 +25,9 @@ TOGO_CALL = "PUSH32(esp, 0); sub_00031FC0(); /* call 0x00031FC0 */"
 TOGO_NEW = "PUSH32(esp, 0); HUD_READ_TOGO(); " + TAG + " /* call 0x00031FC0 */"
 # (function, old statement, new statement, count expected in the function)
 SITES = (
-    ("sub_000C6730", "    edi = MEM32(ebx + 0x140);\n", "    edi = HUD_READ_PLACE(ebx); " + TAG + "\n", 1),
+    ("sub_000C6730", "    edi = MEM32(ebx + 0x140);\n", "    edi = HUD_READ_COUNTER(ebx); " + TAG + "\n", 1),
+    ("sub_000C6F59", "    SET_LO8(eax, MEM8(edx + 0x88));\n",
+     "    SET_LO8(eax, HUD_READ_COUNTER_OF(edx, MEM32(esp + 0x2C))); " + TAG + "\n", 1),
     ("sub_000C3EA0", "    eax = MEM32(ebx + 0x140);\n", "    eax = HUD_READ_PLACE(ebx); " + TAG + "\n", 1),
     ("sub_000C3EA0", TOGO_CALL, TOGO_NEW, 2),
 )
@@ -73,7 +77,7 @@ def main():
     if new.count(inc_after) != 1:
         sys.exit("fix_hudreads: the include of recomp_probe.h is not there once: stop rather than guess")
     new = new.replace(inc_after, inc_after + INC.replace("\n", nl), 1)
-    print("%s: %d reads routed (sub_000C6730 place, sub_000C3EA0 place and 2 distances to go)"
+    print("%s: %d reads routed (sub_000C6730 place, sub_000C6F59 count, sub_000C3EA0 place and 2 distances to go)"
           % (os.path.basename(path), done))
     if not dry:
         io.open(path, "w", encoding="utf-8", errors="surrogateescape", newline="").write(new)
