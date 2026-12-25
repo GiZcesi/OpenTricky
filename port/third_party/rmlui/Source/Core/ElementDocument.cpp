@@ -487,6 +487,7 @@ void ElementDocument::UpdateLayout()
 			containing_block = GetParentNode()->GetBox().GetSize();
 
 		LayoutEngine::FormatElement(this, containing_block);
+		layout_count++;
 
 		// Ignore dirtied layout during document formatting. Layouting must not require re-iteration.
 		// In particular, scrollbars being enabled may set the dirty flag, but this case is already handled within the layout engine.

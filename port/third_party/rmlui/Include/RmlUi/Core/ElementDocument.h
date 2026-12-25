@@ -117,6 +117,9 @@ public:
 	/// has already been called after the change. This has a performance penalty, only call when necessary.
 	void UpdateDocument();
 
+	/// OpenTricky: How many times the document was laid out: what is measured on its boxes stands until it changes.
+	unsigned int GetLayoutCount() const { return layout_count; }
+
 protected:
 	/// Repositions the document if necessary.
 	void OnPropertyChange(const PropertyIdSet& changed_properties) override;
@@ -170,6 +173,7 @@ private:
 	bool focusable_from_modal;
 
 	bool layout_dirty;
+	unsigned int layout_count = 0; // OpenTricky: see GetLayoutCount
 	bool position_dirty;
 
 	friend class Rml::Context;

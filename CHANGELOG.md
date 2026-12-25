@@ -2,6 +2,38 @@
 
 All notable changes to OpenTricky. Versions follow [Semantic Versioning](https://semver.org/); `-unstable` marked the test releases before 0.1.4, the first stable one.
 
+## [0.1.13] — 2026-12-26
+
+In a Showoff online, Pipedream now takes six riders, instead of four. From Monday 28 December, everyone rides the challenge of the week with the same rider. After an online race, the black screen before the results lasts a few seconds, instead of ten or more, and a player knocked out of a World Circuit can watch the next heat in a room of two or three. *PROFILE* counts the events of each rider, by mode. **This version is needed to play online**: 0.1.12 can no longer join.
+
+### Fixed
+- **Online, the black screen at the end of a race**: once the race was over, the games of the room waited 8 more seconds before they closed. They now close as soon as every player has the final ranking. In our tests, it usually lasts 2 to 5 seconds, instead of 10 to 14.
+- **Online, watching the next heat**: in a World Circuit where a single rider went through, as in a room of two or three, the players knocked out were refused when they wanted to watch the next heat. They now get in when their game opens within 8 seconds of the start, and see the heat from its start to the finish line.
+- **Online, a connection cut just after the finish line**: the launcher said *Didn't finish*, although the finish counted. It no longer does.
+- **PROFILE**: the events of all your riders were counted together, and shown under each of them. Each rider now has its own, in four tabs: *RACE*, which is new, *CIRCUIT*, *SHOWOFF* and *TIME*. A place taken by a team says *TEAM*, and the medals are called *SHOWOFF MEDALS* there too.
+- **RIVALS, with a mouse**: only the first cards could be reached. Two arrows and the mouse wheel now go through all of them.
+- **A room that can't be created**: the page could stay black. It now comes back, and says what happened.
+- **Launcher settings**: a setting changed without pressing *SAVE* was lost when you closed the launcher. It is now kept.
+- **The launcher with a controller**: the selection could leave the *SOUND* window for the page behind it, jump over the list of rooms, or be lost when its button went away.
+- **Linux and Steam Deck, the bug report**: its zip went to a folder hidden among Proton's files. It now goes to your own desktop, and the launcher shows where.
+
+### New
+- **Pipedream with six riders**: online, a Showoff on this track stopped at four, the places of its two start gates. With five or six riders, a third gate now stands beside them, and everyone has a place. Teams can ride there with six too, two teams or three.
+- **The challenge of the week has a rider**: from Monday 28 December, *THIS WEEK* names one, a new one every Monday, and *PLAY* starts with them, in the outfit you gave them. Some weeks ask for a type of board too. A run with another rider goes on the track's own leaderboard, as before, and the results say which rider the week asks for.
+- **A menu for each rider of your room**: click a card, or press *A* on it. *PROFILE* opens over the room, *ADD FRIEND* and *SWAP TEAM* are there too, and *REMOVE* for the host.
+- **INVITE**, in *SOCIAL*: one press on a friend who is online opens a room and invites them.
+- **CREATE A ROOM** opens with the settings of your last room. *DEFAULTS* puts the usual ones back.
+- **TRACKS**, in *RECORDS*: past the first ten, the board also shows the rider just ahead of you and the one just behind. *NEXT* opens the line of the rider to beat, to watch their run or race its ghost.
+- **A solo run you leave before the finish** shows *NOT FINISHED*, with your best, your place and the next rider to beat.
+- **The launcher's button in the taskbar lights up** when the countdown starts, when the track vote opens or when a friend invites you while you are in another window. No window comes to the front.
+
+### Changed
+- **The account menu**, under your name: your portrait, a sign for each line, a switch for Discord and the colour of your ghost. With *Appear offline*, your dot is grey.
+- **SOCIAL**: a friend who is offline keeps the portrait of the last rider you saw them with, in grey.
+- **The buttons that leave, close or remove something** are dark, with a red word.
+- **The track vote**: once it is over, its title is the name of the track that won.
+- **The launcher** no longer draws a page again when nothing on it has changed.
+
 ## [0.1.12] — 2026-12-24
 
 If the relay between players fails during a race, the game finds another way and the race goes on: a player who can't be reached has 15 seconds to come back, instead of 5. After changing rooms, you no longer end up riding alone. In a Showoff in teams, the place on screen is your team's. At Tokyo Megaplex, the camera always follows your rider. **This version is needed to play online**: 0.1.11 can no longer join.

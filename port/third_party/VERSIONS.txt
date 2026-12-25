@@ -1,5 +1,5 @@
 Third-party sources used by the launcher (OpenTricky.exe), copied unmodified
-from their official repositories (three local changes in RmlUi, below); each folder
+from their official repositories (four local changes in RmlUi, below); each folder
 keeps its licence file.
 
   rmlui/     RmlUi 6.3            https://github.com/mikke89/RmlUi            MIT (LICENSE.txt)
@@ -13,6 +13,8 @@ keeps its licence file.
              ElementText (Include/RmlUi/Core/ElementText.h, Source/Core/ElementText.cpp): SetLineShift,
              whole pixels a text is drawn lower than its layout puts it (words of several sizes on one line);
              SetInkShift, further right (a slanted figure in the middle by its drawing).
+             ElementDocument (Include/RmlUi/Core/ElementDocument.h, Source/Core/ElementDocument.cpp):
+             GetLayoutCount, how many times the document was laid out.
   sdl3/      SDL release-3.4.8    https://github.com/libsdl-org/SDL           zlib (LICENSE.txt)
              (CMakeLists.txt, cmake, include, src, wayland-protocols, build-scripts/*.cmake)
              (also in the game, SSX Tricky.exe: the PlayStation controllers option,

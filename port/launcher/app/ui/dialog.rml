@@ -72,7 +72,7 @@
         <div class="box sec" data-if="modal == 'notice'">
             <div class="kick">{{notice_kick}}</div>
             <div class="dh">{{notice_head}}</div>
-            <p>{{notice_text}}</p>
+            <p class="npath">{{notice_text}}</p>
             <div class="btns">
                 <span class="mbtn pri" id="notice-ok" data-event-click="dlg('close')"><span>OK</span></span>
                 <span class="mbtn" id="notice-show" data-if="notice_file" data-event-click="dlg('show_file')"><span>Show the file</span></span>

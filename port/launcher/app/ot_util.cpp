@@ -5,6 +5,9 @@
 
 #include <cstdio>
 #include <cstring>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -260,4 +263,105 @@ std::string ot_when(SDL_Time t)
         snprintf(b, sizeof b, "yesterday %02d:%02d", d.hour, d.minute);
     else snprintf(b, sizeof b, "%04d-%02d-%02d %02d:%02d", d.year, d.month, d.day, d.hour, d.minute);
     return b;
+}
+
+/* ── Under Wine ─────────────────────────────────────────────────────── */
+
+std::string ot_xdg_desktop(const std::string &dirs, const std::string &home)
+{
+    const std::string key = "XDG_DESKTOP_DIR=";
+    for (size_t at = 0; at < dirs.size();) {
+        size_t e = dirs.find('\n', at);
+        if (e == std::string::npos) e = dirs.size();
+        std::string l = dirs.substr(at, e - at);
+        at = e + 1;
+        const size_t s = l.find_first_not_of(" \t");
+        if (s == std::string::npos || l.compare(s, key.size(), key) != 0) continue;
+        const size_t a = l.find('"', s), z = l.rfind('"');
+        if (a == std::string::npos || z <= a) continue;
+        std::string v = l.substr(a + 1, z - a - 1);
+        if (v.compare(0, 5, "$HOME") == 0) v = home + v.substr(5);
+        while (v.size() > 1 && v.back() == '/') v.pop_back();
+        if (v.empty() || v[0] != '/' || v == home) return "";      /* the home itself: no desktop folder */
+        return v;
+    }
+    return home.empty() ? "" : home + "/Desktop";
+}
+
+namespace {
+#ifdef _WIN32
+std::string narrow(const wchar_t *w)
+{
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    std::string s((size_t)(n > 0 ? n : 1), '\0');
+    if (n > 0) WideCharToMultiByte(CP_UTF8, 0, w, -1, &s[0], n, nullptr, nullptr);
+    s.pop_back();
+    return s;
+}
+#endif
+
+/* A Linux path as Windows writes it: Wine's own answer (any drive of the prefix), else Z:, its drive for the whole of Linux. */
+std::string windows_path(const std::string &unix_path)
+{
+#ifdef _WIN32
+    typedef WCHAR *(__cdecl *Fn)(const char *);
+    if (Fn f = (Fn)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "wine_get_dos_file_name"))
+        if (WCHAR *w = f(unix_path.c_str())) {
+            std::string s = narrow(w);
+            HeapFree(GetProcessHeap(), 0, w);
+            if (s.size() > 2 && s[1] == ':') return s;
+        }
+#endif
+    std::string s = "Z:" + unix_path;
+    for (char &c : s) if (c == '/') c = '\\';
+    return s;
+}
+} // namespace
+
+std::string ot_linux_path(const std::string &path)
+{
+    std::string s;
+#ifdef _WIN32
+    typedef char *(__cdecl *Fn)(const WCHAR *);
+    if (Fn f = (Fn)(void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "wine_get_unix_file_name")) {
+        const int n = MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, nullptr, 0);
+        std::wstring w((size_t)(n > 0 ? n : 1), L'\0');
+        if (n > 0) MultiByteToWideChar(CP_UTF8, 0, path.c_str(), -1, &w[0], n);
+        if (char *u = f(w.c_str())) {
+            s = u;
+            HeapFree(GetProcessHeap(), 0, u);
+        }
+    }
+#endif
+    if (!s.empty() && s[0] == '/') return s;
+    if (path.size() < 3 || (path[0] != 'Z' && path[0] != 'z') || path[1] != ':') return path;
+    s = path.substr(2);
+    for (char &c : s) if (c == '\\') c = '/';
+    return s;
+}
+
+std::string ot_linux_desktop()
+{
+    /* Wine says the home folder in WINEHOMEDIR (\??\Z:\home\deck, or \??\unix\home\deck), some versions in HOME too */
+    std::string home;
+    if (const char *h = SDL_getenv("WINEHOMEDIR")) {
+        home = h;
+        if (home.compare(0, 4, "\\??\\") == 0) home.erase(0, 4);
+        if (home.compare(0, 5, "unix\\") == 0) {
+            home.erase(0, 4);
+            for (char &c : home) if (c == '\\') c = '/';
+        } else home = ot_linux_path(home);
+    }
+    if (home.empty() || home[0] != '/')
+        if (const char *h = SDL_getenv("HOME")) home = h;
+    if (home.empty() || home[0] != '/') return "";
+    while (home.size() > 1 && home.back() == '/') home.pop_back();
+    std::string dirs;
+    ot_read_file(windows_path(home + "/.config/user-dirs.dirs"), dirs, 64u << 10);
+    for (const std::string &d : { ot_xdg_desktop(dirs, home), home + "/Desktop" }) {
+        SDL_PathInfo pi;
+        const std::string w = d.empty() ? "" : windows_path(d);
+        if (!w.empty() && SDL_GetPathInfo(w.c_str(), &pi) && pi.type == SDL_PATHTYPE_DIRECTORY) return w + "\\";
+    }
+    return "";
 }

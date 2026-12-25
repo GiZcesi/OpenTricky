@@ -1,12 +1,14 @@
 <!-- launcher
-version: 0.1.12
-title: The Race Goes On
+version: 0.1.13
+title: Every Rider Counts
 card: merqury
-fixes: A short connection cut could end your race
-fixes: Changing rooms could make you ride alone
-fixes: Tokyo online: the camera follows your rider
-new: Showoff in teams: the place is your team's
-new: Needed to play online: 0.1.11 can no longer join
+fixes: A much shorter black screen after an online race
+fixes: Knocked out in a small room? Watch the next heat
+new: Showoff at Pipedream: 6 riders, instead of 4
+new: Monday's challenge: the same rider for everyone
+new: PROFILE counts each rider on its own, by mode
+new: Click a rider in your room to open their menu
+new: Needed to play online: 0.1.12 can no longer join
 -->
 This file is the "What's new" block of the installed version, built into
 OpenTricky.exe (the launcher shows it without a network). The release zip

@@ -46,7 +46,7 @@
     <td width="50%" valign="top">
       <img alt="Racing a ghost on Snowdream, eight metres behind it" src="docs/images/ghost.jpg" />
       <p><b>Chase the records</b><br>
-      Every track has its leaderboards, in Time Challenge and in Showoff. Watch any run, or race its ghost. A new challenge starts every Monday.</p>
+      Every track has its leaderboards, in Time Challenge and in Showoff. Watch any run, or race its ghost. A new challenge starts every Monday, with the same rider for everyone.</p>
     </td>
     <td width="50%" valign="top">
       <img alt="Eddie in the Workshop, with his outfits" src="docs/images/workshop.jpg" />
@@ -65,9 +65,9 @@
 
 All of the original game is there, fog, lens flares, colours and 5.1 sound included, and the *Original Xbox* preset turns every extra off at once.
 
-## Latest: 0.1.12
+## Latest: 0.1.13
 
-If the relay between players fails during a race, the game finds another way and the race goes on: a player who can't be reached has 15 seconds to come back, instead of 5. After changing rooms, you no longer end up riding alone. In a Showoff in teams, the place on screen is your team's. At Tokyo Megaplex, the camera always follows your rider. 0.1.11 can no longer play online. Since 0.1.10: teams in Showoff rooms, ghosts to race, a new challenge every Monday and a profile for every player. [Everything that changed](CHANGELOG.md)
+In a Showoff online, Pipedream now takes six riders, instead of four. From Monday 28 December, everyone rides the challenge of the week with the same rider. After an online race, the black screen before the results lasts a few seconds, instead of ten or more, and a player knocked out of a World Circuit can watch the next heat in a room of two or three. *PROFILE* counts the events of each rider, by mode. 0.1.12 can no longer play online. Since 0.1.10: teams in Showoff rooms, ghosts to race, a new challenge every Monday and a profile for every player. [Everything that changed](CHANGELOG.md)
 
 ## Install and play
 

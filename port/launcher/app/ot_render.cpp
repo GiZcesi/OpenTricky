@@ -75,12 +75,237 @@ Rml::TextureHandle OtRenderInterface::GenerateTexture(Rml::Span<const Rml::byte>
     bool glyphs = g != 1.0f && source.size() >= 4;
     for (size_t i = 0; glyphs && i + 3 < source.size(); i += 4)
         glyphs = source[i] == source[i + 3] && source[i + 1] == source[i + 3] && source[i + 2] == source[i + 3];
-    if (!glyphs) return RenderInterface_GL3::GenerateTexture(source, dimensions);
+    if (!glyphs) return kept(RenderInterface_GL3::GenerateTexture(source, dimensions));
     unsigned char lut[256];
     for (int a = 0; a < 256; a++) lut[a] = (unsigned char)std::lround(255.0 * std::pow(a / 255.0, 1.0 / g));
     std::vector<Rml::byte> px(source.begin(), source.end());
     for (Rml::byte &b : px) b = lut[b];
-    return RenderInterface_GL3::GenerateTexture({ px.data(), px.size() }, dimensions);
+    return kept(RenderInterface_GL3::GenerateTexture({ px.data(), px.size() }, dimensions));
+}
+
+/* ── A frame noted, then drawn ─────────────────────────────────────────
+ * RmlUi draws the whole context each time. Its calls are noted, with a number for each thing they name (made when the thing
+ * is): two frames with the same numbers are the same picture, and the second is neither drawn nor sent to the screen. */
+static const uint64_t k_mask = 1ull << 63;       /* a mask's handle while it is noted: k_mask + its rank in the frame */
+
+static uint64_t bits(Rml::Vector2f v)
+{
+    uint64_t r;
+    static_assert(sizeof v == sizeof r, "two floats");
+    memcpy(&r, &v, sizeof r);
+    return r;
+}
+
+void OtRenderInterface::note(const Call &c)
+{
+    m_calls.push_back(c);
+    auto num = [this](uint64_t handle) {
+        auto it = m_made.find(handle);
+        return it == m_made.end() ? handle | 1ull << 62 : it->second;    /* not made here (a live view): never a count */
+    };
+    m_frame.push_back((uint64_t)c.op);
+    switch (c.op) {
+    case GEOMETRY: case SHADER: case CLIP:
+        m_frame.push_back(num(c.a));
+        m_frame.push_back(c.op == CLIP ? c.b : num(c.b));
+        if (c.op == SHADER) m_frame.push_back(num(c.c));
+        m_frame.push_back(bits(c.at));
+        break;
+    case SCISSOR:
+        m_frame.push_back((uint64_t)(uint32_t)c.box.Left() << 32 | (uint32_t)c.box.Top());
+        m_frame.push_back((uint64_t)(uint32_t)c.box.Right() << 32 | (uint32_t)c.box.Bottom());
+        break;
+    case TRANSFORM: {
+        uint64_t m[sizeof(Rml::Matrix4f) / 8];
+        memcpy(m, m_transforms[c.from].data(), sizeof m);
+        m_frame.push_back(c.a);
+        m_frame.insert(m_frame.end(), m, m + sizeof m / 8);
+        break;
+    }
+    case COMPOSITE:
+        m_frame.push_back(c.a << 32 | c.b << 8 | c.c);
+        for (size_t i = 0; i < c.n; i++) m_frame.push_back(num(m_filters[c.from + i]));
+        break;
+    default: m_frame.push_back(c.a); break;
+    }
+}
+
+void OtRenderInterface::record()
+{
+    m_calls.clear();
+    m_transforms.clear();
+    m_filters.clear();
+    m_frame.clear();
+    m_masks = m_layers = 0;
+    m_noting = true;
+}
+
+/* The calls noted so far, drawn. */
+void OtRenderInterface::draw_noted()
+{
+    m_noting = false;
+    m_drawing = true;
+    Clear();
+    BeginFrame();
+    std::vector<Rml::CompiledFilterHandle> masks, use;
+    for (const Call &c : m_calls) {
+        switch (c.op) {
+        case GEOMETRY: RenderGeometry(c.a, c.at, c.b); break;
+        case SHADER: RenderInterface_GL3::RenderShader(c.a, c.b, c.at, c.c); break;
+        case SCISSOR_ON: RenderInterface_GL3::EnableScissorRegion(c.a != 0); break;
+        case SCISSOR: RenderInterface_GL3::SetScissorRegion(c.box); break;
+        case CLIP_ON: RenderInterface_GL3::EnableClipMask(c.a != 0); break;
+        case CLIP: RenderInterface_GL3::RenderToClipMask((Rml::ClipMaskOperation)c.b, c.a, c.at); break;
+        case TRANSFORM: RenderInterface_GL3::SetTransform(c.a ? &m_transforms[c.from] : nullptr); break;
+        case PUSH: RenderInterface_GL3::PushLayer(); break;
+        case COMPOSITE:
+            use.assign(m_filters.begin() + (ptrdiff_t)c.from, m_filters.begin() + (ptrdiff_t)(c.from + c.n));
+            for (Rml::CompiledFilterHandle &f : use)
+                if (f & k_mask) f = masks[(size_t)(f & ~k_mask)];
+            RenderInterface_GL3::CompositeLayers(c.a, c.b, (Rml::BlendMode)c.c, { use.data(), use.size() });
+            break;
+        case POP: RenderInterface_GL3::PopLayer(); break;
+        case MASK: masks.push_back(RenderInterface_GL3::SaveLayerAsMaskImage()); break;
+        }
+    }
+    for (Rml::CompiledFilterHandle f : masks)
+        if (f) RenderInterface_GL3::ReleaseFilter(f);
+}
+
+bool OtRenderInterface::show(bool again)
+{
+    bool drawn = m_drawing;
+    if (!drawn && (again || m_again || m_frame != m_shown)) {
+        draw_noted();
+        drawn = true;
+        m_shown.swap(m_frame);
+        m_again = false;
+    } else if (drawn) {
+        m_shown.clear();                         /* drawn as it came: not noted whole */
+        m_again = true;
+    }
+    if (drawn) EndFrame();
+    m_noting = m_drawing = false;
+    std::vector<std::pair<Op, uint64_t>> gone;
+    gone.swap(m_gone);
+    for (const auto &g : gone) {
+        if (g.first == GEOMETRY) ReleaseGeometry(g.second);
+        else if (g.first == SHADER) ReleaseShader(g.second);
+        else if (g.first == COMPOSITE) ReleaseFilter(g.second);
+        else ReleaseTexture(g.second);
+    }
+    return drawn;
+}
+
+Rml::CompiledGeometryHandle OtRenderInterface::CompileGeometry(Rml::Span<const Rml::Vertex> vertices, Rml::Span<const int> indices)
+{
+    Rml::CompiledGeometryHandle h = RenderInterface_GL3::CompileGeometry(vertices, indices);
+    made(h);
+    return h;
+}
+void OtRenderInterface::ReleaseGeometry(Rml::CompiledGeometryHandle geometry)
+{
+    if (m_noting) { m_gone.emplace_back(GEOMETRY, geometry); return; }
+    m_made.erase(geometry);
+    RenderInterface_GL3::ReleaseGeometry(geometry);
+}
+Rml::CompiledShaderHandle OtRenderInterface::CompileShader(const Rml::String &name, const Rml::Dictionary &parameters)
+{
+    Rml::CompiledShaderHandle h = RenderInterface_GL3::CompileShader(name, parameters);
+    if (h) made(h);
+    return h;
+}
+void OtRenderInterface::ReleaseShader(Rml::CompiledShaderHandle shader)
+{
+    if (m_noting) { m_gone.emplace_back(SHADER, shader); return; }
+    m_made.erase(shader);
+    RenderInterface_GL3::ReleaseShader(shader);
+}
+Rml::CompiledFilterHandle OtRenderInterface::CompileFilter(const Rml::String &name, const Rml::Dictionary &parameters)
+{
+    Rml::CompiledFilterHandle h = RenderInterface_GL3::CompileFilter(name, parameters);
+    if (h) made(h);
+    return h;
+}
+void OtRenderInterface::ReleaseFilter(Rml::CompiledFilterHandle filter)
+{
+    if (filter & k_mask) return;                 /* a noted mask: let go once drawn (draw_noted) */
+    if (m_noting) { m_gone.emplace_back(COMPOSITE, filter); return; }
+    m_made.erase(filter);
+    RenderInterface_GL3::ReleaseFilter(filter);
+}
+void OtRenderInterface::RenderShader(Rml::CompiledShaderHandle shader, Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation,
+                                     Rml::TextureHandle texture)
+{
+    if (m_noting) note({ SHADER, shader, geometry, texture, translation, {}, 0, 0 });
+    else RenderInterface_GL3::RenderShader(shader, geometry, translation, texture);
+}
+void OtRenderInterface::EnableScissorRegion(bool enable)
+{
+    if (m_noting) note({ SCISSOR_ON, enable, 0, 0, {}, {}, 0, 0 });
+    else RenderInterface_GL3::EnableScissorRegion(enable);
+}
+void OtRenderInterface::SetScissorRegion(Rml::Rectanglei region)
+{
+    if (m_noting) note({ SCISSOR, 0, 0, 0, {}, region, 0, 0 });
+    else RenderInterface_GL3::SetScissorRegion(region);
+}
+void OtRenderInterface::EnableClipMask(bool enable)
+{
+    if (m_noting) note({ CLIP_ON, enable, 0, 0, {}, {}, 0, 0 });
+    else RenderInterface_GL3::EnableClipMask(enable);
+}
+void OtRenderInterface::RenderToClipMask(Rml::ClipMaskOperation operation, Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation)
+{
+    if (m_noting) note({ CLIP, geometry, (uint64_t)operation, 0, translation, {}, 0, 0 });
+    else RenderInterface_GL3::RenderToClipMask(operation, geometry, translation);
+}
+void OtRenderInterface::SetTransform(const Rml::Matrix4f *transform)
+{
+    if (!m_noting) { RenderInterface_GL3::SetTransform(transform); return; }
+    m_transforms.push_back(transform ? *transform : Rml::Matrix4f::Identity());
+    note({ TRANSFORM, transform != nullptr, 0, 0, {}, {}, m_transforms.size() - 1, 1 });
+}
+Rml::LayerHandle OtRenderInterface::PushLayer()
+{
+    if (!m_noting) return RenderInterface_GL3::PushLayer();
+    note({ PUSH, 0, 0, 0, {}, {}, 0, 0 });
+    return (Rml::LayerHandle)++m_layers;         /* as RenderLayerStack: its place over the window's own, 0 */
+}
+void OtRenderInterface::PopLayer()
+{
+    if (!m_noting) { RenderInterface_GL3::PopLayer(); return; }
+    note({ POP, 0, 0, 0, {}, {}, 0, 0 });
+    m_layers--;
+}
+void OtRenderInterface::CompositeLayers(Rml::LayerHandle source, Rml::LayerHandle destination, Rml::BlendMode blend_mode,
+                                        Rml::Span<const Rml::CompiledFilterHandle> filters)
+{
+    if (!m_noting) { RenderInterface_GL3::CompositeLayers(source, destination, blend_mode, filters); return; }
+    const size_t from = m_filters.size();
+    m_filters.insert(m_filters.end(), filters.begin(), filters.end());
+    note({ COMPOSITE, source, destination, (uint64_t)blend_mode, {}, {}, from, filters.size() });
+}
+Rml::CompiledFilterHandle OtRenderInterface::SaveLayerAsMaskImage()
+{
+    if (!m_noting) return RenderInterface_GL3::SaveLayerAsMaskImage();
+    note({ MASK, m_masks, 0, 0, {}, {}, 0, 0 });
+    return k_mask + m_masks++;
+}
+/* A picture taken of the frame while it is drawn (a box's shadow, the first time it shows): what was noted is drawn, and the
+ * rest of this frame as it comes. */
+Rml::TextureHandle OtRenderInterface::SaveLayerAsTexture()
+{
+    if (m_noting) draw_noted();
+    Rml::TextureHandle h = RenderInterface_GL3::SaveLayerAsTexture();
+    if (h) made(h);
+    return h;
+}
+
+void OtRenderInterface::RenderGeometry(Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation, Rml::TextureHandle texture)
+{
+    if (m_noting) { note({ GEOMETRY, geometry, texture, 0, translation, {}, 0, 0 }); return; }
+    RenderInterface_GL3::RenderGeometry(geometry, translation, texture);
 }
 
 Rml::TextureHandle OtRenderInterface::LoadTexture(Rml::Vector2i &dimensions, const Rml::String &source)
@@ -91,7 +316,9 @@ Rml::TextureHandle OtRenderInterface::LoadTexture(Rml::Vector2i &dimensions, con
             Rml::Log::Message(Rml::Log::LT_WARNING, "No picture for '%s'", source.c_str());
             return {};
         }
-        return upload(this, p, dimensions);
+        Rml::TextureHandle h = kept(upload(this, p, dimensions));
+        if (p.say_w) dimensions = { p.say_w, p.say_h };
+        return h;
     }
     SDL_Surface *s = SDL_LoadPNG(source.c_str());
     if (!s) {
@@ -107,9 +334,15 @@ Rml::TextureHandle OtRenderInterface::LoadTexture(Rml::Vector2i &dimensions, con
     for (int y = 0; y < p.h; y++)
         memcpy(&p.rgba[(size_t)y * p.w * 4], (unsigned char *)c->pixels + (size_t)y * c->pitch, (size_t)p.w * 4);
     SDL_DestroySurface(c);
-    return upload(this, p, dimensions);
+    return kept(upload(this, p, dimensions));
 }
 
+void OtRenderInterface::ReleaseTexture(Rml::TextureHandle handle)
+{
+    if (m_noting) { m_gone.emplace_back(POP, handle); return; }
+    m_made.erase(handle);
+    RenderInterface_GL3::ReleaseTexture(handle);
+}
 
 /* ── Log ───────────────────────────────────────────────────────────── */
 

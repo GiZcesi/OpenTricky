@@ -448,11 +448,13 @@ scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc { height: 0; 
     position: absolute; top: var(--m-fbtn); height: var(--h-fbtn); line-height: var(--lh-fbtn); padding: 0 var(--p18); box-sizing: border-box;
     font-size: var(--fs-s); border: 1dp var(--line-ctl); background-color: var(--c-ctl-hi); color: var(--c-t1);
 }
-.sfoot .reset { left: 450dp; }
-.sfoot .save { left: 570dp; font-size: var(--fs-btn-d); line-height: var(--lh-save); background-color: var(--acc); border-color: var(--acc); color: var(--play-text); }
+.sfoot .reset { left: 603dp; }   /* 24 dp after Buy me a coffee */
+.sfoot .save { left: 723dp; font-size: var(--fs-btn-d); line-height: var(--lh-save); background-color: var(--acc); border-color: var(--acc); color: var(--play-text); }
 .sfoot .btn:hover { border-color: var(--c-t2); }
 .sfoot .save:hover { border-color: var(--c-white); }
-.sfoot .note { position: absolute; left: 670dp; top: 0; height: var(--h-foot); line-height: var(--lh-note); font-size: var(--fs-m); color: var(--c-ok); }
+.setf .hints { left: auto; right: 60dp; }   /* on the page's right edge; gone under "Couldn't save", which needs their place */
+.setf .nosave .hints { display: none; }
+.sfoot .note { position: absolute; left: 823dp; top: 0; height: var(--h-foot); line-height: var(--lh-note); font-size: var(--fs-m); color: var(--c-ok); }
 
 /* -- Dialogs (dialog.rml), over the page -- */
 body.dialog { background-color: transparent; }
@@ -466,6 +468,7 @@ body.dialog { background-color: transparent; }
 .box .dh { margin-top: 4dp; font-size: var(--fs-d1); line-height: 32dp; letter-spacing: 0.5dp; color: var(--c-white); }
 .box p { margin-top: 12dp; font-size: var(--fs-body); line-height: 21dp; color: var(--c-copy); }
 .box p b { display: inline; color: var(--c-white); }
+.box p.npath { word-break: break-word; }   /* a long Linux path goes on the next line, never out of the box */
 .box .c { text-align: center; }
 .box .dim2 { color: var(--c-t2); font-size: var(--fs-m); }
 .box .wait { margin: 16dp auto 0 auto; width: 64dp; height: 64dp; line-height: 56dp; border-radius: var(--r-s); text-align: center; font-size: var(--fs-d1); color: var(--acc); border: 1dp var(--acc-line); }

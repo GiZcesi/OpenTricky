@@ -59,7 +59,9 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <future>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <random>
@@ -70,6 +72,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <io.h>
 #include <psapi.h>
 #endif
 
@@ -148,6 +151,7 @@ struct OtPages {
     void (*load_documents)();
     bool (*show_page)(const std::string &page);            /* true: shown by it (the others hidden) */
     bool (*nav)(int n);                                    /* a move on its page; true: taken */
+    Rml::Element *(*main_el)();                            /* its page's main element now; nullptr: none */
     bool (*pad)(int button);                               /* a controller button the launcher leaves free there (X, Y): true: taken */
     void (*primary)();                                     /* START on its page */
     bool (*typing)();                                      /* a text field of its page has the keys */
@@ -288,6 +292,7 @@ struct App {
 
     /* settings */
     Settings *set = nullptr;
+    Settings *kept = nullptr;         /* the settings as the file last read or written has them (save_changes_at_close) */
     std::string ini_read, ini_write;
     bool ini_in_docs = false;
     Rml::DataModelHandle model;
@@ -377,6 +382,7 @@ struct App {
     bool mouse_click = false;      /* the click being handled comes from the mouse (not Enter / A / a test's click:) */
     float stage_w = 1280;
     bool rescaled = false;         /* the window's scale changed: texts are sized again (fit_window) */
+    bool redraw = true;            /* the window may have lost what it shows (window_lost, screen_watch): drawn again even if it is the same */
     bool focus_in_view = false;    /* laid out at a new scale: the focus shown is brought back into view */
     int note_in_view = -1;         /* a setting just changed: its row and the note under it, brought into view */
 
@@ -833,18 +839,48 @@ void step_value(int id, int dir)
     g.note_in_view = id;   /* a note the new value brings under the row is seen, not left below the list's edge */
 }
 
+/* The settings as they are now are the file's. */
+void settings_kept()
+{
+    if (!g.kept) g.kept = (Settings *)calloc(1, sizeof(Settings));
+    if (g.kept) *g.kept = *g.set;
+}
+
 bool save_settings_file()
 {
     if (g.ini_write.empty() || !settings_save(g.set, g.ini_write.c_str())) {
         otlog("settings: could not write %s", g.ini_write.c_str());
         return false;
     }
+    settings_kept();
     otlog("settings written%s", settings_get_bool(g.set, S_SKIP_LAUNCHER) ? ": Skip launcher on" : "");
     if (!g.ini_note.empty() && !g.deck_note) {   /* the file is now as this version writes it */
         g.ini_note = "";
         if (g.model) g.model.DirtyVariable("ini_note");
     }
     return true;
+}
+
+/* The launcher closes: a setting changed and not saved is written, as PLAY does. Only what was changed here, over the file as it is
+ * now: another launcher's settings (two installs share the one in Documents) or a line edited by hand meanwhile stay as they are.
+ * Nothing changed: the file is not touched. */
+void save_changes_at_close()
+{
+    if (!g.kept || g.ini_write.empty()) return;
+    std::vector<int> changed;
+    for (int id = 0; id < SETTINGS_COUNT; id++)
+        if (strcmp(settings_get(g.set, id), settings_get(g.kept, id))) changed.push_back(id);
+    if (changed.empty()) return;
+    char path[1024];
+    Settings *now = (Settings *)calloc(1, sizeof(Settings));
+    int st = SETTINGS_LOAD_MISSING;
+    if (now && settings_locate(nullptr, nullptr, 0, path, sizeof path) != SETTINGS_AT_NONE && g.ini_write == path) st = settings_load(now, path, nullptr);
+    const bool read = st == SETTINGS_LOAD_OK || st == SETTINGS_LOAD_NEWER;
+    if (read)
+        for (int id : changed) settings_set(now, id, settings_get(g.set, id));
+    const bool ok = settings_save(read ? now : g.set, g.ini_write.c_str()) != 0;
+    otlog(ok ? "settings: %d change(s) written at close" : "settings: %d change(s) could not be written at close", (int)changed.size());
+    free(now);
 }
 
 /* The "Steam Deck detected" note is seen once: gone when the player leaves
@@ -1572,6 +1608,10 @@ void add_action_row(int id, const char *label, const char *value, const char *bu
     g.rows.push_back(r);
 }
 
+/* The dot before a row: a setting the player changed from its default. The disc image has none (each player chooses its own, and Reset tab
+ * leaves it). */
+bool row_changed(int id) { return id != S_DISC_IMAGE && !settings_is_default(g.set, id); }
+
 void rebuild_rows()
 {
     g.rows.clear();
@@ -1605,7 +1645,7 @@ void rebuild_rows()
         r.id = id;
         r.label = d->label;
         r.pending = (d->flags & SETTING_PENDING) != 0;
-        r.changed = !settings_is_default(g.set, id);
+        r.changed = row_changed(id);
         if (d->type == SETTING_BOOL) {
             r.toggle = true;
             r.on = settings_get_bool(g.set, id) != 0;
@@ -1895,6 +1935,24 @@ bool sized_picture(const std::string &name)
            name == "otbadge" || !name.compare(0, 5, "prev/");
 }
 
+/* True in the frame a page was laid out, loaded, shown or hidden, and in the next one: what is measured on the pages' boxes
+ * (fit_sized_pictures, fit_foot) looks through all their elements, and can only have changed then. */
+bool pages_changed()
+{
+    static std::vector<std::pair<Rml::ElementDocument *, unsigned>> seen;
+    static int again = 0;
+    std::vector<std::pair<Rml::ElementDocument *, unsigned>> now;
+    for (int i = 0; g.ctx && i < g.ctx->GetNumDocuments(); i++) {
+        Rml::ElementDocument *d = g.ctx->GetDocument(i);
+        now.emplace_back(d, d->GetLayoutCount() * 2 + (d->IsVisible() ? 1 : 0));
+    }
+    if (now != seen) {
+        seen.swap(now);
+        again = 2;
+    }
+    return again > 0 && again--;
+}
+
 /* After each layout: a picture made at its drawn size whose box is not that
  * size (its first layout, a new scale) is let go, and made again at the next
  * draw, at the box's size (within a pixel: the card's height follows its width).
@@ -1921,8 +1979,40 @@ void fit_sized_pictures()
     }
 }
 
+/* The home page's pictures (its background's cards), each made on a thread of its own as soon as the disc is read, while the
+ * pages load: they are asked for one after the other, and each took the start's time. Taken once; asked again, made again. */
+std::map<std::string, std::future<OtPixels>> g_pics_ahead;
+
+bool make_card(const std::string &kind, int track, int w, OtPixels &out)
+{
+    OtImage im{};
+    const OtImage *hd = g.hd_card[track].px ? &g.hd_card[track] : nullptr;
+    if (!(hd ? ot_badge_make(hd, 0, w, &im) : ot_badge_from_disc(&g.assets, track, w, &im))) return false;
+    image_to_pixels(im, out);
+    ot_image_free(&im);
+    return true;
+}
+
+void pics_ahead()
+{
+    g_pics_ahead.clear();                       /* waits for those not taken: they read the disc's pictures */
+    if (!g.have_assets) return;
+    for (int t = 0; t < OT_TRACK_COUNT; t++)
+        g_pics_ahead["carpet/" + std::to_string(t)] = std::async(std::launch::async, [t] {
+            OtPixels p;
+            make_card("carpet", t, 400, p);
+            return p;
+        });
+}
+
 bool make_texture(const std::string &name, OtPixels &out)
 {
+    auto ahead = g_pics_ahead.find(name);
+    if (ahead != g_pics_ahead.end()) {
+        out = ahead->second.get();
+        g_pics_ahead.erase(ahead);
+        if (out.w > 0) return true;
+    }
     /* Names carry the track ("emblem/7") so a new track never reuses a picture. */
     std::string kind = name.substr(0, name.find('/'));
     int track = name.find('/') != std::string::npos ? atoi(name.c_str() + name.find('/') + 1) : g.track;
@@ -1938,6 +2028,14 @@ bool make_texture(const std::string &name, OtPixels &out)
     int dw = 0, dh = 0;
     bool sized = sized_picture(name) && drawn_size("ot:" + name, dw, dh);
     if (kind == "icon") return ot_draw_icon(name.substr(5), sized ? dw : 48, out);
+    /* Before the first layout only its size is read, then it is made again at the size it is drawn at (fit_sized_pictures):
+     * an eighth of the picture stands for it, under its whole size. */
+    if (kind == "badge" && !sized && g.have_assets && name == "badge/" + std::to_string(track)) {
+        if (!make_card(kind, track, OT_CARD_HD_W / 8, out)) return false;
+        out.say_w = OT_CARD_HD_W;
+        out.say_h = OT_CARD_HD_W * out.h / out.w;
+        return true;
+    }
     if (kind == "chamfer") {
         unsigned fill = 0, edge = 0;            /* "chamfer/<fill>/<edge>": a dialog's frame */
         if (sscanf(name.c_str(), "chamfer/%8x/%8x", &fill, &edge) == 2) return ot_draw_chamfer_edge(fill, edge, out);
@@ -2058,6 +2156,7 @@ bool game_can_open(const std::string &u8)
 void load_disc()
 {
     bool other_build = false, bad_path = false;
+    g_pics_ahead.clear();                       /* they read the pictures let go below */
     free_hd_cards();
     if (g.have_assets) {
         ot_disc_free(&g.assets);
@@ -2069,6 +2168,7 @@ void load_disc()
         g.have_assets = ot_disc_load(g.iso.c_str(), &g.assets);
         otlog("timing disc_load_ms=%.1f ok=%d", now_ms() - t0, (int)g.have_assets);
         load_hd_cards();
+        pics_ahead();
     }
     /* PLAY follows the disc check: the game doesn't need the launcher's
      * pictures, which only this page's looks depend on. */
@@ -2986,13 +3086,38 @@ void game_ended(int code)
 
 std::string g_report_dir;              /* --report-dir (tests): instead of the Desktop */
 
-std::string desktop_dir()
+bool under_wine()
 {
-    if (!g_report_dir.empty()) return g_report_dir;
-    const char *d = SDL_GetUserFolder(SDL_FOLDER_DESKTOP);
-    if (d && *d) return d;
-    return g.base;
+    SettingsPlatform p;
+    settings_platform_probe(&p, nullptr);
+    return p.wine != 0;
 }
+
+/* Writes a zip for the player (`write`, given its path) on the Desktop. Under Wine that is the Linux desktop, the prefix's own being out of the
+ * player's sight, else the launcher's folder. Its path, "" when none could be written. */
+std::string save_for_player(const std::string &name, const std::function<bool(const std::string &)> &write)
+{
+    std::vector<std::string> dirs;
+    const char *d = SDL_GetUserFolder(SDL_FOLDER_DESKTOP);
+    if (!g_report_dir.empty()) dirs = { g_report_dir };
+    else if (under_wine()) {
+        const std::string l = ot_linux_desktop();
+        if (!l.empty()) dirs.push_back(l);
+        dirs.push_back(g.base);
+    } else dirs = { d && *d ? std::string(d) : g.base };
+    for (const std::string &dir : dirs)
+        if (write(dir + name)) return dir + name;
+    return "";
+}
+
+/* Where it is, for the player. */
+std::string saved_where(const std::string &file)
+{
+    std::string dir = ot_dir_of(file);
+    if (dir.size() > 3) dir.pop_back();                                      /* its last separator, but the one of a drive */
+    return (under_wine() ? "Saved in " + ot_linux_path(dir) : std::string("Saved on your Desktop")) + ": " + ot_file_name(file);
+}
+std::string not_saved_where() { return under_wine() ? "The Desktop and OpenTricky's folder" : "The Desktop"; }
 
 /* A web page in the browser (the launcher's links, a release's page); its address on screen when there is no browser. */
 void open_url(const std::string &url)
@@ -3089,16 +3214,16 @@ void prepare_bug_report()
         "image or the saves. Nothing was sent: attach it to an issue on\n"
         "https://github.com/GiZcesi/OpenTricky/issues if you want.\n" });
 
-    std::string file = desktop_dir() + "OpenTricky-bug-report-" + stamp + ".zip";
-    bool ok = ot_zip_write(file, z);
-    otlog("bug report: %s (%s, %d files)%s%s", ot_file_name(file).c_str(), ok ? "written" : "NOT written", (int)z.size(),
+    const std::string name = "OpenTricky-bug-report-" + std::string(stamp) + ".zip";
+    const std::string file = save_for_player(name, [&z](const std::string &f) { return ot_zip_write(f, z); });
+    const bool ok = !file.empty();
+    otlog("bug report: %s (%s, %d files)%s%s", name.c_str(), ok ? "written" : "NOT written", (int)z.size(),
           ok ? "" : ": ", ok ? "" : SDL_GetError());
     g.notice_kick = "TROUBLESHOOTING";
     g.notice_head = ok ? "BUG REPORT READY" : "COULDN'T SAVE THE BUG REPORT";
-    g.notice_text = ok ? "Saved on your Desktop: " + ot_file_name(file) +
-                             ". Nothing is sent. Attach it to a GitHub issue."
-                       : "The Desktop can't be written to.";
-    g.notice_file = ok ? file : "";
+    g.notice_text = ok ? saved_where(file) + ". Nothing is sent. Attach it to a GitHub issue."
+                       : not_saved_where() + " can't be written to.";
+    g.notice_file = file;
     g.model.DirtyVariable("notice_kick");
     g.model.DirtyVariable("notice_head");
     g.model.DirtyVariable("notice_text");
@@ -3116,7 +3241,7 @@ void save_settings()
         deck_note_seen();
         g.saved_note = "Saved";
         for (Row &r : g.rows)
-            if (!r.is_group && r.id < SETTINGS_COUNT) r.changed = !settings_is_default(g.set, r.id);
+            if (!r.is_group && r.id < SETTINGS_COUNT) r.changed = row_changed(r.id);
         g.model.DirtyVariable("rows");
     }
     g.model.DirtyVariable("saved_note");
@@ -3258,6 +3383,8 @@ Rml::Element *nav_from_up(Rml::Element *f)
 bool nav_restore()
 {
     Rml::Element *f = g.ctx->GetFocusElement(), *to = nav_last.get();
+    if (!nav_from(to) && f && !nav_from_up(f) && g.modal.empty() && g_pages.main_el && g_pages.owns && g_pages.owns(g.page))
+        to = g_pages.main_el();                  /* the button that had it has gone since: the page's main one */
     if (!f || f == f->GetOwnerDocument() || nav_from_up(f) || !nav_from(to) || to->GetOwnerDocument() != f->GetOwnerDocument()) return false;
     to->Focus(true);
     to->ScrollIntoView(Rml::ScrollAlignment::Nearest);
@@ -4589,10 +4716,72 @@ void fit_window(int pw, int ph)
     float dp = std::min(pw / 1280.0f, ph / 800.0f);
     g.rescaled = g.rescaled || dp != g.ctx->GetDensityIndependentPixelRatio();
     g.render->SetViewport(pw, ph);
+    g.redraw = true;
     g.ctx->SetDimensions({ pw, ph });
     g.ctx->SetDensityIndependentPixelRatio(dp);
     apply_layout();
 }
+
+/* The wait for the screen after a frame. In a window, Windows' compositor shows whole frames only: the launcher waits for
+ * its next one (DwmFlush, asleep) and swaps without the driver's own wait, which some drivers spend spinning: a whole core
+ * for as long as anything moved. DwmFlush has no time limit: it is called on a thread of its own, and the launcher waits
+ * for that thread a tenth of a second at most (its own pace at rest): whatever the compositor does, the window answers.
+ * Full screen, or under Wine: the driver's wait, as before. */
+struct ScreenWait {
+    void start(bool full)
+    {
+#ifdef _WIN32
+        SettingsPlatform p;
+        settings_platform_probe(&p, nullptr);
+        HMODULE dwm = p.wine || full ? nullptr : LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        auto flush = dwm ? (long (__stdcall *)())(void *)GetProcAddress(dwm, "DwmFlush") : nullptr;
+        if (flush) {
+            ask = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+            done = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+        }
+        if (ask && done && SDL_GL_SetSwapInterval(0)) {
+            on = true;
+            std::thread([flush, a = ask, d = done, l = lost] {      /* until the launcher ends */
+                while (WaitForSingleObject(a, INFINITE) == WAIT_OBJECT_0) {
+                    if (flush() < 0) *l = true;
+                    SetEvent(d);
+                }
+            }).detach();
+        }
+#endif
+        (void)full;
+        if (!on) SDL_GL_SetSwapInterval(1);
+        otlog("window: waits for the screen %s", on ? "with the compositor" : "in the driver");
+    }
+    /* `shown`: a frame was just sent (without a compositor, the swap has waited). Nothing to wait for (the compositor
+     * stopped, the screen off): a frame's time asleep, never a loop without a pause. */
+    void wait(bool shown)
+    {
+        const double t = now_ms();
+#ifdef _WIN32
+        if (on) {
+            if (!asked) SetEvent(ask);
+            asked = true;
+            /* the next one is asked for at once: passed while the next frame is drawn, it is not waited for (a frame a little
+             * longer than the screen's would else miss a whole one: 120 frames a second on a 240 Hz screen) */
+            if (WaitForSingleObject(done, 100) == WAIT_OBJECT_0) SetEvent(ask);
+            if (*lost) {
+                on = false;
+                SDL_GL_SetSwapInterval(1);
+            }
+        }
+#endif
+        if ((on || !shown) && now_ms() - t < 0.5 && now_ms() - last < 2.0) SDL_Delay(8);
+        last = now_ms();
+    }
+    bool on = false;
+    double last = 0;
+#ifdef _WIN32
+    HANDLE ask = nullptr, done = nullptr;
+    bool asked = false;
+    std::shared_ptr<std::atomic<bool>> lost = std::make_shared<std::atomic<bool>>(false);
+#endif
+};
 
 /* After a new scale, the texts are sized again. RmlUi 6.3 computes again,
  * on a new dp ratio, only the properties written in dp: those written with
@@ -4626,6 +4815,42 @@ void fatal_box(const std::string &text)
         MessageBoxW(nullptr, w.c_str(), L"OpenTricky", MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
 #else
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "OpenTricky", text.c_str(), nullptr);
+#endif
+}
+
+/* A frame that is the one on screen is not drawn again (OtRenderInterface::show). It is after anything that may have taken the window's
+ * picture away: the window's own events (uncovered, resized, back from the task bar), the screens' (one added or removed, its mode or its
+ * scale changed), and a screen that lights up again, which SDL does not say on Windows. */
+bool window_lost(Uint32 type)
+{
+    if (type >= SDL_EVENT_DISPLAY_FIRST && type <= SDL_EVENT_DISPLAY_LAST) return true;
+    return type >= SDL_EVENT_WINDOW_FIRST && type <= SDL_EVENT_WINDOW_LAST && type != SDL_EVENT_WINDOW_MOUSE_ENTER &&
+           type != SDL_EVENT_WINDOW_MOUSE_LEAVE;
+}
+
+std::atomic<bool> g_screen_lit{ false };      /* set by Windows' own thread, read by the loop */
+
+#ifdef _WIN32
+ULONG CALLBACK screen_state(PVOID, ULONG, PVOID setting)
+{
+    const auto *s = (const POWERBROADCAST_SETTING *)setting;
+    if (s && s->DataLength && s->Data[0] != 0) g_screen_lit = true;      /* 0 off, 1 on, 2 dimmed */
+    return ERROR_SUCCESS;
+}
+#endif
+
+void screen_watch()
+{
+#ifdef _WIN32
+    /* GUID_CONSOLE_DISPLAY_STATE; asked for by name, as Wine may not have it */
+    static const GUID state = { 0x6fe69556, 0x704a, 0x47a0, { 0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47 } };
+    static struct { ULONG (CALLBACK *call)(PVOID, ULONG, PVOID); PVOID context; } to = { screen_state, nullptr };
+    HMODULE m = LoadLibraryExW(L"powrprof.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    using Ask = DWORD (WINAPI *)(LPCGUID, DWORD, HANDLE, PVOID *);
+    auto ask = m ? (Ask)(void *)GetProcAddress(m, "PowerSettingRegisterNotification") : nullptr;
+    PVOID handle = nullptr;
+    const DWORD bad = ask ? ask(&state, 2 /* DEVICE_NOTIFY_CALLBACK */, &to, &handle) : ERROR_PROC_NOT_FOUND;      /* until the launcher ends */
+    if (bad) otlog("the screen's state is not known here (%lu)", (unsigned long)bad);
 #endif
 }
 
@@ -4675,7 +4900,13 @@ int main(int argc, char **argv)
             }
         }
     }
-    if (!log_file.empty()) freopen(log_file.c_str(), "w", stderr);
+    if (!log_file.empty() && freopen(log_file.c_str(), "w", stderr)) {
+#ifdef _WIN32
+        /* Windows keeps the closed handle's number as this process's error output, and another object can take that number: a game started
+         * then failed at random (DuplicateHandle) */
+        SetStdHandle(STD_ERROR_HANDLE, (HANDLE)_get_osfhandle(_fileno(stderr)));
+#endif
+    }
     otlog("OpenTricky launcher %s", OT_VERSION);
     if (!g.started_after.empty()) otlog("started after %s %s", g.started_restored ? "the restore of" : "the update to", g.started_after.c_str());
     otlog("timing process_to_main_ms=%.1f", t_main);
@@ -4778,6 +5009,7 @@ int main(int argc, char **argv)
     g.ini_in_docs = at == SETTINGS_AT_DOCUMENTS;
     if (g.iso.empty()) g.iso = settings_get(g.set, S_DISC_IMAGE);
     else settings_set(g.set, S_DISC_IMAGE, g.iso.c_str());
+    settings_kept();
     if (g.deck_note) save_settings_file();   /* the Steam Deck preset, written at once: one detection only */
     g.preset = settings_current_preset(g.set);
     for (int t = 0; t < SETTINGS_TAB_COUNT; t++) g.tabs.push_back(settings_tab_name(t));
@@ -4841,6 +5073,7 @@ int main(int argc, char **argv)
      * (Game Mode) is not bound by it. */
     SDL_SetWindowMinimumSize(g.window, 1280, 720);
     SDL_SetWindowAspectRatio(g.window, 1.6f, 2.0f);
+    bool full_screen = false;
     {
         /* Steam's Game Mode (gamescope: a Steam Deck, Big Picture): the
          * launcher fills the screen, as the game does; on a desktop it stays
@@ -4850,6 +5083,7 @@ int main(int argc, char **argv)
         if (full && !size_arg.empty()) otlog("window: Game Mode (%s), but --size given: a window", why.c_str());
         else if (full) otlog("window: Game Mode (%s): full screen%s", why.c_str(), SDL_SetWindowFullscreen(g.window, true) ? "" : " refused");
         else otlog("window: %s: a window", why.c_str());
+        full_screen = full && size_arg.empty();
     }
     g.gl = SDL_GL_CreateContext(g.window);
     if (!g.gl) {
@@ -4857,7 +5091,8 @@ int main(int argc, char **argv)
         return fatal(no_gl, SDL_GetError());
     }
     SDL_GL_MakeCurrent(g.window, g.gl);
-    SDL_GL_SetSwapInterval(1);
+    ScreenWait screen;
+    screen.start(full_screen);
     Rml::String gl_message;
     if (!RmlGL3::Initialize(&gl_message)) {
         otlog("error: OpenGL 3.3: %s", gl_message.c_str());
@@ -4931,6 +5166,7 @@ int main(int argc, char **argv)
         return code;
     }
     double t_docs = now_ms();
+    screen_watch();
 
     if (!crash_test.empty()) {
         OtCrashReport r;
@@ -4967,7 +5203,9 @@ int main(int argc, char **argv)
         }
         bool has = busy ? SDL_PollEvent(&ev)
                         : SDL_WaitEventTimeout(&ev, hidden ? 100 : (Sint32)std::min(delay * 1000.0, 100.0));
+        if (g_screen_lit.exchange(false)) g.redraw = true;
         while (has) {
+            if (window_lost(ev.type)) g.redraw = true;
             if (!g.game) dialog_poll();           /* a path chosen by an input before is taken before this one */
             if (file_ask_input(ev)) { has = SDL_PollEvent(&ev); continue; }
             switch (ev.type) {
@@ -5061,7 +5299,8 @@ int main(int argc, char **argv)
         refit_texts();
 
         g.ctx->Update();
-        fit_sized_pictures();
+        const bool changed = pages_changed();
+        if (changed) fit_sized_pictures();
         if (g.focus_in_view) {
             g.focus_in_view = false;
             Rml::Element *f = g.ctx->GetFocusElement();
@@ -5106,20 +5345,23 @@ int main(int argc, char **argv)
             g.focus_modal = false;
             g.ctx->Update();
         }
-        if (fit_foot()) g.ctx->Update();
+        if ((changed || pages_changed()) && fit_foot()) g.ctx->Update();
         if (fade_lists()) g.ctx->Update();
         words_on_lines(g.ctx);
-        render.Clear();
-        render.BeginFrame();
+        render.record();
         g.ctx->Render();
-        render.EndFrame();
+        const bool drawn = render.show(first || g.redraw || !g.shot_pending.empty());
+        g.redraw = false;
         if (!g.shot_pending.empty()) {
             if (!g.boxes_pending.empty()) save_boxes(g.boxes_pending);
             g.boxes_pending.clear();
             save_shot(g.shot_pending);
             g.shot_pending.clear();
         }
-        SDL_GL_SwapWindow(g.window);
+        /* a page at rest: the frame is the one on screen, nothing is sent. A frame asked for at once all the same (an
+         * animation that did not move by a step) still waits for the screen's next one. */
+        if (drawn) SDL_GL_SwapWindow(g.window);
+        if (drawn || busy || delay <= 0) screen.wait(drawn);
         frames++;
 #ifdef _WIN32
         if (no_activate()) keep_out_of_front();
@@ -5159,6 +5401,7 @@ int main(int argc, char **argv)
             g.quit = true;
         if (quit_after >= 0 && now_ms() - t0 >= quit_after) g.quit = true;
     }
+    save_changes_at_close();
     otlog("frames %d run_ms=%.0f", frames, now_ms() - t0);
 #ifdef _WIN32
     {
@@ -5189,12 +5432,14 @@ int main(int argc, char **argv)
     g.ctx = nullptr;
     Rml::Shutdown();
     RmlGL3::Shutdown();
+    g_pics_ahead.clear();
     free_hd_cards();
     if (g.have_assets) ot_disc_free(&g.assets);
     SDL_GL_DestroyContext(g.gl);
     SDL_DestroyWindow(g.window);
     SDL_Quit();
     free(g.set);
+    free(g.kept);
     instance_unlock();
     ot_playtime_finish();                       /* a game still running: timed to its end, without a window */
     return 0;

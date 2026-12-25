@@ -54,6 +54,15 @@ bool ot_read_tail(const std::string &path, std::string &out, size_t max_bytes);
 std::string ot_dir_of(const std::string &path);          /* with the trailing separator */
 std::string ot_file_name(const std::string &path);
 
+/* ── Under Wine (Proton, a Steam Deck) ──────────────────────────────
+ * The desktop and the folders Windows calls give are the prefix's own, a place the player never sees: these are Linux's. */
+/* The desktop of the Linux user, as a Windows path with its trailing separator (Z:\home\deck\Desktop\); "" when there is none. */
+std::string ot_linux_desktop();
+/* A Windows path as Linux writes it: /home/deck/Desktop/a.zip; the path itself when it is not on the Linux side. */
+std::string ot_linux_path(const std::string &path);
+/* Its part without Wine: the desktop named by the text of ~/.config/user-dirs.dirs (any language's), as a Linux path. */
+std::string ot_xdg_desktop(const std::string &dirs, const std::string &home);
+
 /* Folders and the user name replaced: first each of `folders` (path, shown
  * name), then the profile folder (shown as %USERPROFILE%) and the user name
  * alone (shown as <user>). */
