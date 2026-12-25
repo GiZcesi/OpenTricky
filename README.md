@@ -1,4 +1,4 @@
-<a href="https://opentricky.com"><img width="1280" height="320" alt="OpenTricky" src="https://github.com/user-attachments/assets/eb23ea38-f97d-43a1-b22c-e58a80f90aa7" /></a>
+<a href="https://opentricky.com"><img width="1600" height="500" alt="OpenTricky: SSX Tricky on PC, now online" src="https://github.com/user-attachments/assets/9f31c5cf-6f1e-4fed-8b17-770a5df1c41b" /></a>
 
 <h1 align="center">OpenTricky</h1>
 
