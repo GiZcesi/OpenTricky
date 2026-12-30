@@ -1,5 +1,8 @@
 # Building OpenTricky from source
 
+This repository holds the offline game and the launcher of version 0.1.13, and that is what you build: `0.1.13-dev`. The online part and what
+came after 0.1.13 are only in the releases.
+
 OpenTricky is built from three parts:
 
 - **The translated game.** SSX Tricky's Xbox executable (`default.xbe`) is turned into C by

@@ -26,6 +26,7 @@
 
 > [!IMPORTANT]
 > **You need your own game.** No disc image, music or video from the game is distributed: you need a disc image (`.iso` or `.xiso`) of ***SSX Tricky* for the original Xbox, USA release**.
+> To play the first *SSX* too, add your own disc image of it: PlayStation 2, USA release (`.iso`, or `.cue` with its `.bin`). It is optional.
 
 ## What you can do
 
@@ -46,12 +47,18 @@
     <td width="50%" valign="top">
       <img alt="Racing a ghost on Snowdream, eight metres behind it" src="docs/images/ghost.jpg" />
       <p><b>Chase the records</b><br>
-      Every track has its leaderboards, in Time Challenge and in Showoff. Watch any run, or race its ghost. A new challenge starts every Monday, with the same rider for everyone.</p>
+      Every track of <i>SSX Tricky</i> has its leaderboards, in Time Challenge and in Showoff. Watch any run, or race its ghost. A new challenge starts every Monday, with the same rider for everyone.</p>
     </td>
     <td width="50%" valign="top">
       <img alt="Eddie in the Workshop, with his outfits" src="docs/images/workshop.jpg" />
       <p><b>Dress your riders</b><br>
-      Outfits, boards and colours in the Workshop, or your own designs. The players in your room see them too.</p>
+      Outfits, boards and colours in the Workshop, or your own designs: up to twelve looks for each rider. You wear them offline, and the players in your room see them too.</p>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2">
+      <p><b>Play the first SSX too</b><br>
+      Add your own PlayStation 2 disc of it, and press R1 at the title screen. Its nine tracks, its menus, its music and its World Circuit are there, and so are its eight riders. In <i>SSX Tricky</i>, they are in OUTFIT: Hiro is on Brodi, Jurgen on Luther. Six of its tracks can be raced online.</p>
     </td>
   </tr>
   <tr>
@@ -65,14 +72,14 @@
 
 All of the original game is there, fog, lens flares, colours and 5.1 sound included, and the *Original Xbox* preset turns every extra off at once.
 
-## Latest: 0.1.13
+## Latest: 0.2.0
 
-In a Showoff online, Pipedream now takes six riders, instead of four. From Monday 28 December, everyone rides the challenge of the week with the same rider. After an online race, the black screen before the results lasts a few seconds, instead of ten or more, and a player knocked out of a World Circuit can watch the next heat in a room of two or three. *PROFILE* counts the events of each rider, by mode. 0.1.12 can no longer play online. Since 0.1.10: teams in Showoff rooms, ghosts to race, a new challenge every Monday and a profile for every player. [Everything that changed](CHANGELOG.md)
+The first *SSX* is now in the game, with your own PlayStation 2 disc of it, and six of its tracks can be raced online. It brings its nine tracks, its menus, its music and its World Circuit. Its eight riders come too: in *SSX Tricky*, they are in *OUTFIT*, Hiro as an outfit of Brodi and Jurgen as one of Luther. Online, your room has a written chat, and you can ride alone while it fills up. The looks you make in the *WORKSHOP* are now in the game's own *OUTFIT* screen. 0.1.13 can no longer play online. [Everything that changed](CHANGELOG.md)
 
 ## Install and play
 
 **You need** Windows 10 or 11 (64-bit), or Linux / Steam Deck with Proton, a Direct3D 11 graphics card, and a disc image of your own ***SSX Tricky* Xbox disc, USA release**
-(the PS2, GameCube, PAL and Japanese versions won't work).
+(the PS2, GameCube, PAL and Japanese versions of *SSX Tricky* won't work).
 
 1. Download `OpenTricky-<version>-win64.zip` from [**Releases**](https://github.com/GiZcesi/OpenTricky/releases/latest) and extract it into a new, empty folder.
 2. Start **`OpenTricky.exe`**, the launcher, and choose your disc image.
@@ -124,7 +131,10 @@ They are listed on [**opentricky.com/known-issues**](https://opentricky.com/know
 
 ## Building from source
 
-What is in this repository is the offline game and its launcher. The online part (in the game, in the launcher, and the service behind it) is not, so a build from source plays offline only.
+This repository is not the whole of OpenTricky: a build from source is not the same as the version you download.
+
+- **What is here:** the offline game and its launcher, as they were in version **0.1.13**. A build says so: its version is `0.1.13-dev`. The files adapted from xemu are the ones of the latest release.
+- **What is not here:** the online part, in the game, in the launcher, and the service behind it. The first *SSX* and the *MODS* page are not here either, nor the other changes made since 0.1.13, fixes included.
 
 <details>
 <summary>The game code is translated <b>on your own PC, from your own disc image</b>. It is never in this repository.</summary>
@@ -152,7 +162,7 @@ No other tool is needed. [docs/building.md](docs/building.md) has the details.
 
 ## Where it's going
 
-*SSX Tricky* is the base, and we'd like it to grow into an open place to ride. Step by step, that means riding freely with other players, then tracks from the first *SSX*, read from your own disc of it, and later tracks made by players. These are plans, with no date.
+*SSX Tricky* is the base, and we'd like it to grow into an open place to ride. Step by step, that means riding freely with other players, then more of the first *SSX* online, and later tracks made by players. These are plans, with no date.
 
 ## Credits
 
@@ -162,7 +172,7 @@ No other tool is needed. [docs/building.md](docs/building.md) has the details.
 | [**xemu**](https://xemu.app) | The GPU and audio emulation that parts of the renderer and the audio are adapted from (LGPL-2.1-or-later), and the accuracy reference. |
 | **Jorge Jimenez et al.** | [SMAA](https://www.iryoku.com/smaa/) (MIT). |
 | [**Archy (GlitcherOG)**](https://github.com/GlitcherOG) and the [SSX-Library](https://github.com/GlitcherOG/SSX-Library) contributors (Erickson400, swax, 8bitgentleman) | SSX research and file formats, a reference for understanding the game's code and data. |
-| **Bl4ckH4nd** | HUD icons (the *HD HUD* setting) and HD textures (not included). |
+| **Bl4ckH4nd** | HUD icons (the *HD HUD* setting). |
 | [RmlUi](https://github.com/mikke89/RmlUi), [SDL](https://www.libsdl.org/), [FreeType](https://freetype.org/) | The launcher's interface, window and input, and text (MIT, zlib, FreeType License). |
 | [Capstone](https://www.capstone-engine.org/), [Ghidra](https://ghidra-sre.org/) | Disassembly and reverse engineering. |
 | **GiZcesi** | OpenTricky: direction, testing and playing. |
@@ -172,7 +182,7 @@ See [CONTRIBUTORS.md](CONTRIBUTORS.md).
 ## Legal
 
 - OpenTricky is an unofficial fan project, not affiliated with or endorsed by Electronic Arts, EA Canada or Microsoft. *SSX* and *SSX Tricky* are trademarks of Electronic Arts, and Xbox is a trademark of Microsoft. **No disc image, music or video from the game is distributed.**
-- OpenTricky's code is under the **GNU General Public License v3.0 only** (`GPL-3.0-only`, see [LICENSE](LICENSE)), unless a file says otherwise: `xboxrecomp/` keeps its MIT licence, files adapted from xemu stay under LGPL-2.1-or-later, and SMAA is MIT.
+- The code in this repository is under the **GNU General Public License v3.0 only** (`GPL-3.0-only`, see [LICENSE](LICENSE)), unless a file says otherwise. `xboxrecomp/` keeps its MIT licence, files adapted from xemu stay under LGPL-2.1-or-later, and SMAA is MIT. The parts of the releases that are not in this repository are not under that licence: all rights reserved.
   The other licences (RmlUi, SDL 3, FreeType, and the fonts Inter and Exo 2) are in `port/third_party/`, `port/launcher/app/ui/fonts/` and the release's `THIRD-PARTY-LICENSES.txt`; the Bullet font (House Industries) has its own licence (`port/launcher/app/licenses-head.txt`).
   Portions of this software are copyright © 2026 The FreeType Project (https://freetype.org). All rights reserved.
 - You're welcome to fork the code in this repository under the licences above, and to say that your version is based on OpenTricky. The **OpenTricky name, logo and website are reserved**: please give your version its own logo and a name that sets it apart, and don't copy the website's design or text.

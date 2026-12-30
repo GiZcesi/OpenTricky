@@ -9,6 +9,8 @@
  *
  * This is a port of xemu's hw/xbox/nv2a/pgraph/glsl/psh.c (LGPL, espes and
  * the xemu project) from GLSL to HLSL, driven by the push-buffer registers.
+ *
+ * Modified by OpenTricky, last on 2026-12-26.
  */
 #ifndef NV2A_PSH_H
 #define NV2A_PSH_H
@@ -29,7 +31,8 @@ typedef struct {
     uint8_t  alpha_test;
     uint8_t  alpha_func;             /* 0 NEVER .. 7 ALWAYS (GL enum - 0x200) */
     uint8_t  simple;                 /* XBOX_NV2A_PSH=0: t0 * v0, the old look */
-    uint8_t  show;                   /* XBOX_NV2A_PSH_SHOW: 1+ index into show_regs (diagnostic) */
+    uint8_t  show;                   /* XBOX_NV2A_PSH_SHOW: 1+ index into show_regs (diagnostic) ; NV2A_PSH_DISPLAY, added: the display over a
+                                      * picture that leaves without the title's ramp, drawn at the ramp's slope */
     uint8_t  window_clip;            /* 0 off, 1 inclusive, 2 exclusive (SET_WINDOW_CLIP_*) */
     uint8_t  flat;                   /* 1: return c0[8] (overlay of a substituted draw, debug views) */
     uint8_t  alpha_t0z;              /* 1: alpha = oT0.z (blend overlay of a substituted draw) */
@@ -66,6 +69,11 @@ typedef struct {
     float alpha_ref[4];              /* x: 0..255 */
     float clip_region[8][4];         /* window-clip rectangles: xmin, ymin, xmax, ymax (exclusive) */
 } Nv2aPshConsts;
+
+#define NV2A_PSH_DISPLAY 0x80
+/* Added to `show` too: the ground (the terrain's program only) lit by its light pages in another way:
+ * (picture / 2 - the page's colour) x the page's alpha, 128 = 1. */
+#define NV2A_PSH_GROUND1 0x40
 
 uint64_t nv2a_psh_key(const Nv2aPshState *st);
 /* Writes HLSL for `st` into buf; returns its length, or -1 if it did not fit. */

@@ -2,6 +2,65 @@
 
 All notable changes to OpenTricky. Versions follow [Semantic Versioning](https://semver.org/); `-unstable` marked the test releases before 0.1.4, the first stable one.
 
+## [0.2.0] — 2026-12-30
+
+**This version is needed to play online**: 0.1.13 can no longer join. The first *SSX* is now in the game, with your own PlayStation 2 disc of it, and six of its tracks can be raced online. It brings its nine tracks, its menus, its music and its World Circuit. Its eight riders come too: in *SSX Tricky*, they are in *OUTFIT*, Hiro as an outfit of Brodi and Jurgen as one of Luther. Online, your room has a written chat, and you can ride alone while it fills up. The looks you make in the *WORKSHOP* are now in the game's own *OUTFIT* screen.
+
+### New
+- **The first SSX**: on the launcher's home page, press *Add disc* and choose your own disc image of the first *SSX*. It must be the PlayStation 2 version, USA release: an `.iso`, or a `.cue` with its `.bin`. The launcher then prepares everything by itself, usually in a minute or two, and keeps about 431 MB of files. You can play *SSX Tricky* meanwhile.
+- **R1 at the title screen** goes from *SSX Tricky* to the first *SSX*, and back. The menus, the voices, the music, the race display and the panels of a race change with it. You ride as in *SSX Tricky*, with the same tricks and the same scoring. The rider's page, the trick book, the loading cards and the split-screen pages have its look too.
+- **Its nine tracks**: Snowdream, Elysium Alps, Mesablanca, Merqury City, Tokyo Megaplex, Aloha Ice Jam, Pipedream, Untracked and Warm Up. Each has its own light, snow, crowd and sounds, as on the disc.
+- **The first SSX online**: in a single race, Snowdream, Elysium Alps, Mesablanca, Merqury City, Tokyo Megaplex and Aloha Ice Jam. They join the track vote when every rider in the room has the disc. The host can also pick one: the room is then for those who have it. These races count in your history, not for ranks, medals or records.
+- **Warm Up**, in *Freeride*: Mac welcomes you on the screen, then gives his twelve lessons. A controller shows the buttons of each one, in your own button style. He says goodbye at the finish.
+- **Around the race**: on these tracks, you get a piece of advice before the start. Each place has its music and its loudspeakers. The credits of the first *SSX* are there too.
+- **Its World Circuit**: the events open in the first game's order, with its medals and its ranks. This career starts from zero and has its own save. Your *SSX Tricky* save isn't touched.
+- **Its riders**: Mac, Kaori, Elise, JP, Zoe and Moby can look as they did in the first *SSX*. In the first *SSX*, Hiro and Jurgen are there from the start, in the place of Brodi and Luther, who stay in *OUTFIT*. In *SSX Tricky*, you find them all in *OUTFIT*. Pick Brodi for Hiro (*Hiro 1* to *Hiro 4*) and Luther for Jurgen (*Jurgen 1* to *Jurgen 4*). For the six others, look for *Classic 1* to *Classic 4*. Each has their own boards and their own voice in races. They ride in both games, with the stats of the *SSX Tricky* rider. Online, you see yourself as one of them, and the other players see the *SSX Tricky* rider.
+- **A chat in your room**: press `T`, *RB* on a controller, or *CHAT*. Messages are short, up to 60 letters, and the chat closes during a race. Guests have eight ready-made phrases. So do players with a controller, who can also write. You can *MUTE* a player or *REPORT* a message, and the host can turn the chat off.
+- **Write with a controller**: press *A* on a field, and a keyboard opens at the foot of the page. It works for every field: names, room codes, friends, looks, and the chat.
+- **FREE RIDE while you wait**: from your room, ride alone on Untracked or Pipedream, with no clock and no score. A line in the game tells you who joins. When the race is about to start, you are called back in time for the track vote.
+- **Twelve looks for each rider**: *LOOKS*, in the *WORKSHOP*, keeps up to twelve, and one click wears one. In the game, each look has its own line in *OUTFIT*, under the name you gave it, offline too. A look that only changes the board has none. *CUSTOM* keeps up to twelve of your own designs for each part, instead of four.
+- **The WORKSHOP has its own icon**, on the left of the launcher. It opens without an account.
+- **PLAY when nobody is there**: it offers the challenge of the week. Once you have a run on the leaderboards, it also offers a ghost within your reach.
+- **MODS**, a new page of the launcher: choose your race display, the one of *SSX Tricky* or the one of the first *SSX*. It is used in all your races, online too. In split screen, the display is always the one of *SSX Tricky*.
+- **New skyboxes**, in *MODS*, *SKYBOXES*: new, sharper skies for Garibaldi and Snowdream. *USE* prepares it the first time, which takes a few seconds. Only you see it. The other tracks will follow.
+- **Your own skyboxes**: *ADD A FILE*, on *INSTALLED*, takes a skybox made by a player.
+- **Motion blur** and **Vignette**, in *GRAPHICS*. *Recommended* has them (*Subtle* and *On*); *Original Xbox* and *Steam Deck* do not. The riders and the race display stay sharp. There is no motion blur in split screen.
+- **Music in the online pages**: the songs of *SSX Tricky*, read from your own disc, and those of the first *SSX* if you added it. *SOUND*, in the account menu, changes the song and the volume, or turns it off.
+- **Two buttons for the camera**: *Change camera* and *Look behind*, in *CONTROLS*. Neither has a button until you choose one. The view you leave is the one of your next race.
+- **Near camera**, in *CONTROLS*: *Farther* moves the near view back by a quarter. *Original* stays the default.
+- **Distant haze**, in *GRAPHICS*: the far distance fades softly into the sky, instead of being cut off. It is on in *Recommended*, and off in *Original Xbox* and *Steam Deck*.
+- **Who joined, who left**: when you are on another page of the launcher, a line tells you for three seconds. It also tells you once when everyone is waiting for you.
+
+### Fixed
+- **Online, the start of a race**: a game that was late could start after the others. All the games now start together at GO. The countdown can last a moment longer.
+- **Online, the Pro buttons**: a race always used the default buttons, whatever you had chosen. Yours are now kept, with your vibration and brightness settings. *Button layout*, in *CONTROLS*, sets *Default* or *Pro* for solo and online.
+- **Showoff snowflakes**: about fifty of them, over all the tracks, didn't respond when you came from one side. They now count from both sides. The runs already on the leaderboards keep their places.
+- **Online, falls**: another rider could fall in the air a moment too early on your screen. They now fall when their player does.
+- **Online, what moves on a track**: some things were not in the same place in every game. For example, the revolving door of Tokyo Megaplex, or the balloons of Snowdream. Both are now in the same place for everyone. What a rider hits, a barrier or a flipper, now moves at the same moment for everyone.
+- **Online, a race nobody finishes**: the game stayed open over the results. It now closes by itself.
+- **Split screen**: at 74 mph, the number moved away from *mph*. They now stay together.
+- **Split screen on a wide display**: black bars could come and go while one player crossed the finish of Tokyo Megaplex. The picture now stays wide until both have finished.
+- **Split screen, the same rider in both halves**: this could happen when both controllers pressed a button at the same instant, while choosing riders. It no longer does.
+- **Outfits and boards in the game's menus**: only the first rider shown kept the ones you had chosen. All twelve now do.
+- **The finish of a race**: for an instant, the riders could stand waist-deep in the snow. They now stand from the first picture.
+- **Wide screens**: black bars flashed for one picture when the table of times opened after a race. They no longer do.
+- **Snowdream**: a thin blue edge could show around the openings of its railings. It is gone.
+- **Starting the game**: very rarely, it stopped at once with an error message. It no longer does.
+- **HD HUD**: it didn't show when OpenTricky was in a folder with some letters, Cyrillic ones for example. Now it does.
+- **Things that turn**: the fans of Merqury City Meltdown, and other things that keep turning, stopped for an instant at each turn. They now turn smoothly.
+- **Small graphics cards**: on a first start, a PC with only a small graphics card now gets the lighter *Steam Deck* preset.
+- **The bug report**: its zip now takes the last three crash reports, and the names of your folders are better hidden in them.
+
+### Changed
+- **The HD textures option** is gone from *GRAPHICS*. If you had set a pack, it stays in use, and you can change it in *MODS*, *TEXTURES*. Its compressed pictures now take less video memory.
+- **Loading screens**: offline, the loading screen of a race stays about seven seconds, so that you can read it. *A* or *START* skips it once the track is ready.
+- **UPDATE**: from the next update on, one press installs it, from any page of the launcher.
+- **The host's button** is *READY* first, then *START*.
+- **Choosing your rider**: *RACE GHOST*, *PLAY SOLO* and *RIDE AGAIN* now ask who rides, and in which look, once you have pressed them. It works the same way on every page.
+- **PROFILE** no longer counts your riders as if some were locked: all twelve are yours from the start. *TRACKS* is easier to read there, and so are the results of a Showoff. *WITHIN REACH* is now only in *RECORDS*, *RIVALS*.
+- **Button pictures** show in the online pages only while you use a controller. With a mouse, there are arrows to click.
+- **The source code**: the repository keeps the offline game and the launcher of 0.1.13. What is new in 0.2.0 is not in it, except in the files adapted from xemu.
+
 ## [0.1.13] — 2026-12-26
 
 In a Showoff online, Pipedream now takes six riders, instead of four. From Monday 28 December, everyone rides the challenge of the week with the same rider. After an online race, the black screen before the results lasts a few seconds, instead of ten or more, and a player knocked out of a World Circuit can watch the next heat in a room of two or three. *PROFILE* counts the events of each rider, by mode. **This version is needed to play online**: 0.1.12 can no longer join.

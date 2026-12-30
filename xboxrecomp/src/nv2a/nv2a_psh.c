@@ -8,6 +8,8 @@
  * clipping, colour keys and the per-pixel depth rewrite -- depth comes from
  * the rasteriser -- and textures are all bound as 2D, so cube and 3D lookups
  * fall back to xemu's own 2D remaps.
+ *
+ * Modified by OpenTricky, last on 2026-12-26.
  */
 #include "nv2a_psh.h"
 #include <stdarg.h>
@@ -51,6 +53,7 @@ typedef struct {
     int final_enabled, clamp_sum, inv_v1, inv_r0;
     int relief_mask, in_dot;         /* textures read as a normal map by a dot product; reading a dot input now */
     int snow;                        /* XBOX_SNOW_LOOK applies to this program (the terrain's) */
+    int ground1;                     /* NV2A_PSH_GROUND1 applies to this program (the terrain's) */
     int lm;                          /* XBOX_LIGHTMAP_FILTER applies to t1: 1 Catmull-Rom, 2 B-spline */
     char varE[2304], varF[2304];
 } Ps;
@@ -360,6 +363,20 @@ static const char lm_bspline[] =
     "         + (lm_tap(float2(a.x, b.y), lo) * g0.x + lm_tap(float2(b.x, b.y), lo) * g1.x) * g1.y;\n"
     "}\n";
 
+/* The same reads of all four channels (pages whose alpha is the light). */
+static void lm_four(SB *out, const char *three)
+{
+    char four[4096];
+    size_t n = 0;
+    for (; *three && n + 8 < sizeof four; ) {
+        if (!strncmp(three, "float3", 6)) { memcpy(four + n, "float4", 6); n += 6; three += 6; }
+        else if (!strncmp(three, ").rgb;", 6)) { memcpy(four + n, ");", 2); n += 2; three += 6; }
+        else four[n++] = *three++;
+    }
+    four[n] = 0;
+    sbf(out, "%s", four);
+}
+
 /* XBOX_LIGHTMAP_FILTER=bspline-ref (diagnostic, mode 5): the B-spline from 16
  * exact texel loads, the reference for the 4-tap version above. */
 static const char lm_debug_ref[] =
@@ -401,8 +418,10 @@ static void tex_code(Ps *ps, int i, SB *decl, SB *v)
             if (i == 1 && ps->lm) {
                 /* XBOX_LIGHTMAP_FILTER: the lightmap's colour read with a
                  * cubic instead of the bilinear; its alpha as it was. */
-                sbf(decl, "%s", ps->lm == 2 ? lm_bspline : ps->lm == 5 ? lm_debug_ref : lm_catmull);
-                sbf(v, "t1.rgb = lm_filter(%s / pT1.w);\n", nrm);
+                const char *lm = ps->lm == 2 ? lm_bspline : ps->lm == 5 ? lm_debug_ref : lm_catmull;
+                if (ps->ground1) lm_four(decl, lm);
+                else sbf(decl, "%s", lm);
+                sbf(v, "t1%s = lm_filter(%s / pT1.w);\n", ps->ground1 ? "" : ".rgb", nrm);
             }
         }
         break;
@@ -550,8 +569,19 @@ static int psh_generate(const Nv2aPshState *st, char *buf, int size)
                     ps.lm ? "applied" : "not applied", st->shader_stage_program, st->final0, st->final1,
                     st->combiner_control);
         }
+        if (st->show & NV2A_PSH_GROUND1) {      /* the terrain's program, known as above */
+            int rm = relief_stages(&ps);
+            ps.ground1 = rm && !(rm & 2) && st->final0 == 0x1B080B00u && ps.tex_modes[0] != MODE_NONE
+                         && ps.tex_modes[1] != MODE_NONE;
+        }
         for (i = 0; i < 4; i++)
             tex_code(&ps, i, &decl, &vars);
+        if (ps.ground1)
+            /* The picture at half, less the page's colour, then multiplied by the page's alpha (128 = 1). The
+             * title's own steps after it (x page, x (1 + v1), the relief between the light and its shade, white here) then change
+             * nothing: the page and v1 are made neutral. */
+            sbf(&vars, "t0.rgb = saturate((t0.rgb * 0.5 - t1.rgb) * (t1.a * (255.0 / 128.0)));\n"
+                       "t1 = float4(1.0, 1.0, 1.0, 1.0);\nv1 = float4(0.0, 0.0, 0.0, 0.0);\n");
         if (ps.relief_mask && st->relief_show)
             sbf(&vars, "float4 rt0 = t0, rt1 = t1, rt2 = t2, rt3 = t3;\n");
         if (ps.snow) {
@@ -633,10 +663,10 @@ static int psh_generate(const Nv2aPshState *st, char *buf, int size)
         }
     }
 
-    if (st->show) {
+    if (st->show & 0x3F) {
         /* XBOX_NV2A_PSH_SHOW (diagnostic): output one register instead. */
         static const char *const regs[] = { "t0", "t1", "t2", "t3", "v0", "v1", "pFog", "r0", "r1" };
-        int k = st->show - 1;
+        int k = (st->show & 0x3F) - 1;
         /* r0/r1 exist only in the full combiner, not in the simple shader. */
         if (k >= 0 && k < 9 && (k < 7 || !st->simple))
             sbf(&code, "fragColor = float4(%s.rgb, 1.0);\n", regs[k]);
@@ -702,6 +732,9 @@ static int psh_generate(const Nv2aPshState *st, char *buf, int size)
         sbf(&code, "fragColor.a = saturate(fragColor.a) * %d.0 / 63.0;\n", st->ghost >> 2);
     else if ((st->ghost & 3) == 2)
         sbf(&code, "fragColor.a = 1.0 - %d.0 / 63.0 * (1.0 - saturate(fragColor.a));\n", st->ghost >> 2);
+
+    if (st->show & NV2A_PSH_DISPLAY)
+        sbf(&code, "fragColor.rgb = saturate(fragColor.rgb) * 0.875;\n");
 
     sbf(&out, "%s%s", preamble, declbuf);
     sbf(&out, "float4 main(PSIn i) : SV_TARGET {\n");
