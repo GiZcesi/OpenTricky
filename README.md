@@ -3,9 +3,18 @@
 <h1 align="center">OpenTricky</h1>
 
 <p align="center">
-  <b>The PC port SSX Tricky never got, now with online play.</b><br>
+  <b>Play SSX Tricky on PC, online with friends, from your own disc.<br>
+  Add the first SSX and ride its tracks too.</b>
+</p>
+
+<p align="center">
   The original game, recompiled to run natively on your PC, from your own disc. It is not an emulator.<br>
   Online rooms for up to 6 riders, ghosts and leaderboards, any screen, high frame rates and a real launcher.
+</p>
+
+<p align="center">
+  The first <i>SSX</i>, from 2000, is playable inside it, from your own PlayStation 2 disc:<br>
+  its tracks, menus, music, World Circuit and riders. It rides like <i>SSX Tricky</i>.
 </p>
 
 <p align="center">
@@ -16,7 +25,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/GiZcesi/OpenTricky/releases/latest"><b>Download the latest version</b></a> · <a href="#install-and-play">How to install</a> · <a href="CHANGELOG.md">What's new</a> · <a href="https://opentricky.com/faq">FAQ</a>
+  <a href="https://github.com/GiZcesi/OpenTricky/releases/latest"><b>Download the latest version</b></a> · <a href="#install-and-play">How to install</a> · <a href="https://opentricky.com/features">Features in pictures</a> · <a href="CHANGELOG.md">What's new</a> · <a href="https://opentricky.com/faq">FAQ</a>
 </p>
 
 <p align="center">
@@ -44,6 +53,12 @@
     </td>
   </tr>
   <tr>
+    <td colspan="2">
+      <p><b>Play the first SSX too</b><br>
+      Add your own PlayStation 2 disc of it, and press R1 at the title screen. Its nine tracks, its menus, its music, its World Circuit and its eight riders are there. You ride with the tricks and the scoring of <i>SSX Tricky</i>. Six of its tracks can be raced online. <a href="https://opentricky.com/features#the-first-ssx">See it in pictures</a></p>
+    </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <img alt="Racing a ghost on Snowdream, eight metres behind it" src="docs/images/ghost.jpg" />
       <p><b>Chase the records</b><br>
@@ -53,12 +68,6 @@
       <img alt="Eddie in the Workshop, with his outfits" src="docs/images/workshop.jpg" />
       <p><b>Dress your riders</b><br>
       Outfits, boards and colours in the Workshop, or your own designs: up to twelve looks for each rider. You wear them offline, and the players in your room see them too.</p>
-    </td>
-  </tr>
-  <tr>
-    <td colspan="2">
-      <p><b>Play the first SSX too</b><br>
-      Add your own PlayStation 2 disc of it, and press R1 at the title screen. Its nine tracks, its menus, its music and its World Circuit are there, and so are its eight riders. In <i>SSX Tricky</i>, they are in OUTFIT: Hiro is on Brodi, Jurgen on Luther. Six of its tracks can be raced online.</p>
     </td>
   </tr>
   <tr>
@@ -175,7 +184,7 @@ No other tool is needed. [docs/building.md](docs/building.md) has the details.
 | **Bl4ckH4nd** | HUD icons (the *HD HUD* setting). |
 | [RmlUi](https://github.com/mikke89/RmlUi), [SDL](https://www.libsdl.org/), [FreeType](https://freetype.org/) | The launcher's interface, window and input, and text (MIT, zlib, FreeType License). |
 | [Capstone](https://www.capstone-engine.org/), [Ghidra](https://ghidra-sre.org/) | Disassembly and reverse engineering. |
-| **GiZcesi** | OpenTricky: direction, testing and playing. |
+| **GIZ** | OpenTricky: direction, testing and playing. |
 
 See [CONTRIBUTORS.md](CONTRIBUTORS.md).
 
