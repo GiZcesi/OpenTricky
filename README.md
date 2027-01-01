@@ -3,38 +3,38 @@
 <h1 align="center">OpenTricky</h1>
 
 <p align="center">
-  <b>Play SSX Tricky on PC, online with friends, from your own disc.<br>
-  Add the first SSX and ride its tracks too.</b>
+  <b>Play SSX Tricky on PC, online with friends, from your own disc.<br>Add the first SSX and ride its tracks too.</b>
 </p>
 
 <p align="center">
-  The original game, recompiled to run natively on your PC, from your own disc. It is not an emulator.<br>
-  Online rooms for up to 6 riders, ghosts and leaderboards, any screen, high frame rates and a real launcher.
+  The original game, recompiled to run natively on your PC, from your own disc. It is not an emulator.<br>Online rooms for up to 6 riders, ghosts and leaderboards, any screen, high frame rates and a real launcher.
 </p>
 
 <p align="center">
-  The first <i>SSX</i>, from 2000, is playable inside it, from your own PlayStation 2 disc:<br>
-  its tracks, menus, music, World Circuit and riders. It rides like <i>SSX Tricky</i>.
+  The first <i>SSX</i>, from 2000, is playable inside it, from your own PlayStation 2 disc:<br>its tracks, menus, music, World Circuit and riders. It rides like <i>SSX Tricky</i>.
 </p>
 
 <p align="center">
   <a href="https://opentricky.com"><img alt="Website: opentricky.com" src="https://img.shields.io/badge/website-opentricky.com-0b5cd5"></a>
   <a href="https://github.com/GiZcesi/OpenTricky/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/GiZcesi/OpenTricky?label=release&color=green"></a>
   <a href="https://discord.gg/r38sThsqnj"><img alt="Discord" src="https://img.shields.io/badge/Discord-join%20the%20server-5865F2?logo=discord&logoColor=white"></a>
+  <a href="https://x.com/OpenTricky"><img alt="X: @OpenTricky" src="https://img.shields.io/badge/X-%40OpenTricky-000000?logo=x&logoColor=white"></a>
   <a href="https://ko-fi.com/giz_music/"><img alt="Ko-fi" src="https://img.shields.io/badge/Ko--fi-buy%20me%20a%20coffee-FF5E5B?logo=ko-fi&logoColor=white"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/GiZcesi/OpenTricky/releases/latest"><b>Download the latest version</b></a> · <a href="#install-and-play">How to install</a> · <a href="https://opentricky.com/features">Features in pictures</a> · <a href="CHANGELOG.md">What's new</a> · <a href="https://opentricky.com/faq">FAQ</a>
+  <a href="https://github.com/GiZcesi/OpenTricky/releases/latest"><b>Download the latest version</b></a> · <a href="https://opentricky.com/install">How to install</a> · <a href="https://opentricky.com/features">Features in pictures</a> · <a href="CHANGELOG.md">What's new</a> · <a href="https://opentricky.com/faq">FAQ</a>
 </p>
 
-<p align="center">
-  <img width="49%" alt="Riding down Mesablanca at sunset" src="https://github.com/user-attachments/assets/730af3cb-192e-4383-9518-7ed4474719bb" />
-  <img width="49%" alt="Jumping above Tokyo Megaplex at night" src="https://github.com/user-attachments/assets/c170d174-e8dd-491a-9ad1-54dc1adf8032" />
-</p>
+<table>
+  <tr>
+    <td width="50%"><img alt="Riding down Mesablanca at sunset" src="https://github.com/user-attachments/assets/730af3cb-192e-4383-9518-7ed4474719bb" /></td>
+    <td width="50%"><img alt="Jumping above Tokyo Megaplex at night" src="https://github.com/user-attachments/assets/c170d174-e8dd-491a-9ad1-54dc1adf8032" /></td>
+  </tr>
+</table>
 
 > [!IMPORTANT]
-> **You need your own game.** No disc image, music or video from the game is distributed: you need a disc image (`.iso` or `.xiso`) of ***SSX Tricky* for the original Xbox, USA release**.
+> **You need your own game.** No disc image, music or video from the game is distributed: you need a disc image (`.iso` or `.xiso`) of **_SSX Tricky_ for the original Xbox, USA release**.
 > To play the first *SSX* too, add your own disc image of it: PlayStation 2, USA release (`.iso`, or `.cue` with its `.bin`). It is optional.
 
 ## What you can do
@@ -81,16 +81,16 @@
 
 All of the original game is there, fog, lens flares, colours and 5.1 sound included, and the *Original Xbox* preset turns every extra off at once.
 
-## Latest: 0.2.0
+## Latest: 0.2.1
 
-The first *SSX* is now in the game, with your own PlayStation 2 disc of it, and six of its tracks can be raced online. It brings its nine tracks, its menus, its music and its World Circuit. Its eight riders come too: in *SSX Tricky*, they are in *OUTFIT*, Hiro as an outfit of Brodi and Jurgen as one of Luther. Online, your room has a written chat, and you can ride alone while it fills up. The looks you make in the *WORKSHOP* are now in the game's own *OUTFIT* screen. 0.1.13 can no longer play online. [Everything that changed](CHANGELOG.md)
+**This version is needed to play online: 0.2.0 can no longer join.** Two places threw you down for no reason, in Mesablanca and in Merqury City Meltdown. They no longer do. Online, a race no longer waits a minute for a player who is gone, and watching one is clearer. What your room says comes to you on a card, in the game too. The first *SSX* is closer to the original game, from the gates to the finish. And a controller now reaches every button of the launcher. All the changes are in the [changelog](CHANGELOG.md).
 
 ## Install and play
 
-**You need** Windows 10 or 11 (64-bit), or Linux / Steam Deck with Proton, a Direct3D 11 graphics card, and a disc image of your own ***SSX Tricky* Xbox disc, USA release**
+**You need** Windows 10 or 11 (64-bit), or Linux / Steam Deck with Proton, a Direct3D 11 graphics card, and a disc image of your own **_SSX Tricky_ Xbox disc, USA release**
 (the PS2, GameCube, PAL and Japanese versions of *SSX Tricky* won't work).
 
-1. Download `OpenTricky-<version>-win64.zip` from [**Releases**](https://github.com/GiZcesi/OpenTricky/releases/latest) and extract it into a new, empty folder.
+1. Download the latest `win64.zip` from [**Releases**](https://github.com/GiZcesi/OpenTricky/releases/latest) and extract it into a new, empty folder.
 2. Start **`OpenTricky.exe`**, the launcher, and choose your disc image.
 3. Pick a preset or your own settings, then press **PLAY**.
 

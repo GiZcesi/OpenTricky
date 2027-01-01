@@ -2,6 +2,53 @@
 
 All notable changes to OpenTricky. Versions follow [Semantic Versioning](https://semver.org/); `-unstable` marked the test releases before 0.1.4, the first stable one.
 
+## [0.2.1] — 2027-01-02
+
+**This version is needed to play online: 0.2.0 can no longer join.** Two places threw you down for no reason, in Mesablanca and in Merqury City Meltdown. They no longer do. Online, a race no longer waits a minute for a player who is gone, and watching one is clearer. What your room says comes to you on a card, in the game too. The first *SSX* is closer to the original game, from the gates to the finish. And a controller now reaches every button of the launcher.
+
+### New
+- **Your room, on a card**: a player joins, leaves, gets ready or writes, and a card slides in at the bottom right. It shows their rider's face. You see it in *FREE RIDE*, and on the other pages of the launcher, the *WORKSHOP* included. In a race, you see who joins, who leaves and what is written, for three seconds. There is no sound.
+- **RACE IN 8**: in *FREE RIDE*, the last seconds before your race now count down at the top of the screen. They use the letters of your race display.
+- **FREE RIDE while the others race**: you came late, you are out, or your own race is over? Press *RIDE* and ride alone. It works during the podium too, and from a place to watch. Your results and your next race call you back.
+- **A full room says WATCH**: one click takes you in to watch, from the rooms and from your friends. *JOIN WHEN FREE* is there for the next free place. Before, *FULL* was greyed out.
+- **Before a race of the first SSX**: your rider talks to the crowd, warms up, or sits in the snow, depending on the event. The cameras are the ones of its disc. Riders who lead with the right foot are mirrored, as in that game. All of it is closer to the original game.
+- **Write while the others race**: the chat stays open for everyone who isn't racing. Those who race see your message on a card, and can write once they have finished. It closes only while a race loads.
+
+### Fixed
+- **Mesablanca, the railway you can grind**: you could be thrown off with nothing in your way. Two of its wooden sleepers were solid, and reached a little above the rail. This came from the original game. They no longer touch you, offline and online.
+- **Merqury City Meltdown, the gate after the fans**: if you came fast, you hit it before it had time to open. That came from the original game too. Once it starts to open, it lets you through. The same gate of Merqury City, in the first *SSX*, is fixed as well.
+- **Online, resets in a race**: everyone started again at 30 km/h, and at the foot of a climb it could cost many seconds. You now get back the speed you had. After a fall, you ride again a second and a half after it began, however fast you press. The rule is the same for the CPU riders.
+- **Online, the CPU riders**: all of them kept pace with one player, the one whose PC runs the race. They are now shared between the players who are racing, in the order of the race.
+- **Online, the wait at the start**: a player whose game had closed could hold everyone up for more than a minute. The race now starts without them, usually in about ten seconds. If their launcher or their PC is gone, it takes about twenty. Someone who is only slow to load keeps their place, and the screen says who is loading.
+- **Online, after you finish**: the line said you were waiting for someone who was already there, and its seconds could go back up. It now names only the riders on their way, and the seconds only go down. The buttons beside it no longer move.
+- **Online, the buttons of that view**: the seconds show for the last thirty only. *Camera* says for a moment which view you chose, and *Switch rider* is dimmed when there is nobody else to watch.
+- **Watching a race, the trackside camera**: it could stay behind while its rider was far away. If it loses sight of the rider for a second, it goes back to following them, until the next place on the track.
+- **Watching a race, the camera button**: two presses could show the same picture. Each press now shows another one.
+- **Watching a race, Uber tricks**: *UBER TRICK* is back on the screen while the rider does one, without the buttons.
+- **Online, Tokyo Megaplex of the first SSX**: the camera at the foot of the wind tunnel never came on. It is now the same as offline.
+- **Online, whose PC runs the race**: a player whose connection stalls in a race no longer runs the next two. This needs at least three players to tell.
+- **FREE RIDE, when everyone else is ready**: you are called back at once, in ten seconds. The others no longer wait for the whole countdown.
+- **The chat**: if a message got no answer from the room, nothing you wrote after it was sent, and nothing told you. After five seconds, your words now come back in the field.
+- **Small things in a room**: the pencil of *LOOK* opens the *WORKSHOP* again when your rider has looks. On the podium and in the results, a message comes with its rider, not before. A long rider and board name no longer touches the edge of its card.
+- **The race display of the first SSX**: online, or in a race started from *PLAY*, two medals showed at the finish, one over the other. There is one now, and the countdown at the start has its golden numbers again.
+- **The first SSX, resets**: after a fall, you could start again in the wrong place. Before the pit of Tokyo Megaplex, you could even face the wrong way. You now start again as in that game: on the path you were following, at the place you had reached.
+- **The first SSX, what breaks**: the windows of Merqury City vanished when you went through them. They now burst into pieces. The pipes under the long rails of Mesablanca jump when you knock them off, as in that game.
+- **The first SSX, its riders' voices**: Hiro answered with Brodi's voice when you chose him. Each of the eight now says their own line from that game. In a race, the line fits the moment: after a big trick, Mac no longer says what he says after a fall.
+- **The first SSX, Jurgen in the menus**: his head floated a little above his collar. It no longer does.
+- **The first SSX, the announcer**: he no longer calls Hiro Brodi, or Jurgen Luther.
+- **The first SSX, the scene at the finish**: it stopped just before your rider spoke. It now plays to the end.
+- **The first SSX, your rank**: the screen said one rank and the announcer another. Both now use the ranks of that game: a first gold medal makes you *Sensei*. With Hiro or Jurgen, the film of Brodi or Luther no longer plays.
+- **The launcher with a controller**: some buttons couldn't be reached, and a direction could jump over half the page. Every button can now be reached, and the way back is the way you came. *B* closes what is open before it leaves a page. The D-pad scrolls while you hold it, as the stick does.
+- **A controller in a room**: *Down* goes from your rider to your look, *FREE RIDE* and *READY*. *A* on your own card opens your look. *READY* shows the button that presses it. In a room with a chat, *LB* no longer changes your rider by surprise.
+- **The launcher's memory**: each new look seen in an evening stayed in memory until you closed it. It now keeps a limited number of them.
+- **Screenshots**: a picture taken with *F12*, or a burst with *Shift+F12*, was lost if you closed the game right after. They are now saved first.
+- **Adding the first SSX**: a damaged song on the disc image went unnoticed. The launcher now tells you that the image is damaged.
+
+### Changed
+- **Motion blur** is now *Off* or *On*. *On* is the former *Subtle*. If you had chosen *Strong*, it is now *On*.
+- **If you have added the first SSX**: the launcher prepares a part of it again after the update, usually in less than a minute. Keep its disc image where it was, because the launcher reads it again.
+- **The leaderboards** stay as they are, and every run on them keeps its place.
+
 ## [0.2.0] — 2026-12-30
 
 **This version is needed to play online**: 0.1.13 can no longer join. The first *SSX* is now in the game, with your own PlayStation 2 disc of it, and six of its tracks can be raced online. It brings its nine tracks, its menus, its music and its World Circuit. Its eight riders come too: in *SSX Tricky*, they are in *OUTFIT*, Hiro as an outfit of Brodi and Jurgen as one of Luther. Online, your room has a written chat, and you can ride alone while it fills up. The looks you make in the *WORKSHOP* are now in the game's own *OUTFIT* screen.
